@@ -100,10 +100,12 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
   const db = getDb(env);
 
   const existing = await db.begin(async (tx) => {
-    const [ctx] = await tx.unsafe(
+    const contextRows = await tx.unsafe(
       "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
       [organizationId, auth.subject]
     );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
     const permission = await tx.unsafe("SELECT platform.has_permission('document.create') AS allowed");
     if (permission[0]?.allowed !== true) throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to upload documents.");
 
@@ -140,10 +142,12 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
   let replay: string | null = null;
   try {
     await db.begin(async (tx) => {
-      const [ctx] = await tx.unsafe(
+      const contextRows = await tx.unsafe(
         "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
         [organizationId, auth.subject]
       );
+      const ctx = contextRows[0];
+      if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
       const permission = await tx.unsafe("SELECT platform.has_permission('document.create') AS allowed");
       if (permission[0]?.allowed !== true) throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to upload documents.");
 
@@ -157,10 +161,11 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
           "SELECT request_hash,resource_id FROM security.idempotency_records WHERE organization_id=$1::uuid AND scope_key='document.upload' AND idempotency_key=$2",
           [organizationId, idempotencyKey]
         );
-        if (!prior.length || String(prior[0].request_hash).trim() !== validated.sha256) {
+        const priorRow = prior[0];
+        if (!priorRow || String(priorRow.request_hash).trim() !== validated.sha256 || !priorRow.resource_id) {
           throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key conflicts with another request.");
         }
-        replay = String(prior[0].resource_id);
+        replay = String(priorRow.resource_id);
         return;
       }
 
