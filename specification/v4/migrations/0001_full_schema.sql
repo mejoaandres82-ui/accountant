@@ -265,6 +265,7 @@ CREATE TABLE IF NOT EXISTS "intake"."submissions" (
   CONSTRAINT "ck_submissions_status_values" CHECK ("status" IN ('received', 'validating', 'accepted', 'rejected', 'needs_changes')),
   "submitted_at" timestamptz NOT NULL DEFAULT now(),
   "validated_at" timestamptz,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "uq_submissions_organization_id" UNIQUE ("organization_id", "id")
 );
 
