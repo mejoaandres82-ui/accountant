@@ -10,13 +10,13 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO identity.users (id,email,display_name,auth_subject,status)
 VALUES
  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01','accountant-a@example.invalid','Accountant A','test-subject-a','active'),
- ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbb b01','contributor-b@example.invalid','Contributor B','test-subject-b','active')
+ ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01','contributor-b@example.invalid','Contributor B','test-subject-b','active')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO identity.memberships (id,organization_id,user_id,role_key,scopes,status)
 VALUES
  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01','accountant','{}'::jsonb,'active'),
- ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbb b11','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbb b01','contributor','{}'::jsonb,'active')
+ ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb11','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01','contributor','{}'::jsonb,'active')
 ON CONFLICT DO NOTHING;
 
 -- Runtime role must not be privileged enough to bypass tenant policies or post journals directly.
@@ -78,7 +78,7 @@ BEGIN
   BEGIN
     UPDATE audit.audit_events
        SET action='tampered'
-     WHERE id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa21';
+     WHERE resource_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa21'::uuid AND action='test.audit.append';
   EXCEPTION WHEN SQLSTATE '55000' THEN
     v_blocked := true;
   END;
