@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+customer-data/
+private-data/
+*.log
+__pycache__/
+.pytest_cache/
+.venv/
+node_modules/
+dist/
+build/

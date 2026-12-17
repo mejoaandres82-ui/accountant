@@ -1,0 +1,21 @@
+control_id,domain,control,verification,frequency,severity
+SEC-001,Identity,MFA required for privileged and high-impact operators,Authentication policy and step-up test,Continuous,CRITICAL
+SEC-002,Identity,No shared privileged accounts and JIT support access,Access review and session audit,Monthly,CRITICAL
+SEC-003,Authorization,Server-side object and field authorization,API negative tests,Every release,CRITICAL
+SEC-004,Tenant isolation,RLS and FORCE RLS on tenant-scoped tables,PostgreSQL role-based tests,Every migration,CRITICAL
+SEC-005,Tenant isolation,Runtime roles are not owner superuser or BYPASSRLS,Grant and role audit,Every release,CRITICAL
+SEC-006,Tenant isolation,No cross-tenant access through API storage cache search events or exports,Adversarial A/B tenant suite,Every release,CRITICAL
+SEC-007,Encryption,TLS for traffic and encryption at rest for DB objects and backups,Configuration and transport scan,Continuous,HIGH
+SEC-008,Key management,Restricted data envelope encryption and audited KMS access,Key lifecycle tests,Quarterly,HIGH
+SEC-009,Secrets,No private keys e.firma or bank tokens in DB logs repo or client bundle,Secret scanning and manual review,Every build,CRITICAL
+SEC-010,Logging,Security and financial audit logs are append-only and payload-redacted,Tamper test and log review,Continuous,CRITICAL
+SEC-011,Support,Support access is ticketed scoped time-limited and reviewed,Support access review,Every session,HIGH
+SEC-012,Uploads,Files undergo magic-byte validation quarantine size limits and scanning,Malicious-file test,Every upload,HIGH
+SEC-013,AI,Document content cannot change agent permissions or tool instructions,Prompt-injection evaluation,Every model release,CRITICAL
+SEC-014,AI,LLM provider retention training location and subprocessors contractually reviewed,Vendor/privacy review,Before provider use and change,CRITICAL
+SEC-015,SDLC,SAST SCA secret scan and SBOM are produced for each release,CI evidence,Every release,HIGH
+SEC-016,Backups,Backups are encrypted separated and access-controlled,Backup configuration review,Continuous,CRITICAL
+SEC-017,Recovery,Full restore is tested and reconciled,Restore drill,Quarterly,CRITICAL
+SEC-018,Privacy,Retention legal hold and ARCO workflows preserve statutory duties,Privacy/legal test,Per request and purge,HIGH
+SEC-019,Incident,Incident response and customer notification runbooks are exercised,Tabletop and incident drill,Semiannual,HIGH
+SEC-020,Vendor,Subprocessors have data flow review DPA and exit plan,Vendor risk review,Annual and material change,HIGH

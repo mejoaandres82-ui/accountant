@@ -1,0 +1,19 @@
+invariant_id,domain,requirement,enforcement,frequency,failure_action,severity
+FIN-001,Ledger,Debits equal credits exactly under approved currency and scale policy,posting function plus property and DB tests,Every posting,BLOCK,CRITICAL
+FIN-002,Ledger,Journal lines audit and outbox commit atomically,DB transaction and fault injection,Every posting,ROLLBACK,CRITICAL
+FIN-003,Ledger,Same idempotency scope never creates duplicate financial effect,Unique constraint and replay test,Every command,BLOCK_OR_RETURN_PRIOR_RESULT,CRITICAL
+FIN-004,Ledger,Closed period rejects ordinary posting,Period lock and negative test,Every posting,BLOCK,CRITICAL
+FIN-005,Ledger,Posted journal cannot be mutated or deleted silently,DB privileges and immutability tests,Always,REJECT_AND_AUDIT,CRITICAL
+FIN-006,Lineage,Material posting links source evidence actor rule and configuration snapshots,Lineage validator and audit query,Every posting,BLOCK,CRITICAL
+FIN-007,Tenancy,All references resolve inside authorized organization and legal entity,Composite FK authorization and RLS tests,Every write,BLOCK,CRITICAL
+FIN-008,Treasury,Unknown bank status never maps to PAID,Provider contract and timeout simulation,Every payment,PENDING_CONFIRMATION,CRITICAL
+FIN-009,Treasury,Beneficiary changes require independent verification,Step-up and dual-approval test,On change and payment,FREEZE_PAYMENT,CRITICAL
+FIN-010,Tax,Tax rule must match taxpayer jurisdiction obligation and effective date,Rule applicability and golden tests,Every tax run,BLOCK,CRITICAL
+FIN-011,Tax,Tax calculation is reproducible from frozen input and rule snapshots,Golden reference suite,Every tax run,FAIL_AND_REVIEW,CRITICAL
+FIN-012,Subledger,AR AP and applicable auxiliary totals reconcile to GL control accounts,Independent reconciliation,Daily and close,OPEN_EXCEPTION_AND_BLOCK_CLOSE,HIGH
+FIN-013,Payroll,Payroll details reconcile to approved totals CFDI payment file and journal,Golden and reconciliation suite,Every payroll run,BLOCK,CRITICAL
+FIN-014,Day Zero,Opening balances and applicable auxiliary schedules reconcile before activation,Migration reconciliation,Entity activation,BLOCK_ACTIVATION,CRITICAL
+FIN-015,AI,Model output alone cannot authorize posting payment or filing,Permission and workflow tests,Every sensitive action,DENY,CRITICAL
+FIN-016,Rules,New rule does not silently rewrite prior closed periods,Historical snapshot regression,Every rule activation,REMEDIATION_WORKFLOW_ONLY,CRITICAL
+FIN-017,Workflow,Only declared state transitions are permitted,State-machine tests,Every transition,REJECT_AND_AUDIT,CRITICAL
+FIN-018,Events,Outbox event exists if and only if business transaction commits,Outbox transaction test,Every event-producing transaction,ROLLBACK_OR_RECONCILE,CRITICAL

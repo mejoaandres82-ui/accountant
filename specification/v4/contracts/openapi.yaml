@@ -1,0 +1,2316 @@
+openapi: 3.1.0
+info:
+  title: NODALTRA Accounting OS API
+  version: 0.1.0-draft
+  description: Initial executable API contract for intake, evidence, economic operations, checkpoints, approvals,
+    journals and period close. Tenant scope is derived from authenticated claims; client-supplied tenant IDs are
+    never trusted alone.
+servers:
+- url: https://api.example.invalid/v1
+security:
+- bearerAuth: []
+paths:
+  /decision-cases:
+    post:
+      operationId: createDecisionCase
+      summary: Create a human decision package from verified context
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionCaseCreate'
+      responses:
+        '201':
+          description: Decision case created
+        '409':
+          description: Duplicate or stale source snapshot
+        '422':
+          description: Missing required decision evidence
+  /decision-cases/{decisionCaseId}:
+    get:
+      operationId: getDecisionCase
+      parameters:
+      - in: path
+        name: decisionCaseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Decision case with evidence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionCaseDetail'
+        '404':
+          description: Not found in authorized scope
+  /decision-cases/{decisionCaseId}/decide:
+    post:
+      operationId: decideDecisionCase
+      description: Human-authorized decision; rejects stale snapshots, conflicts and unauthorized roles.
+      parameters:
+      - in: path
+        name: decisionCaseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionCommand'
+      responses:
+        '200':
+          description: Decision recorded and workflow advanced if permitted
+        '409':
+          description: Snapshot stale or conflicting decision
+        '403':
+          description: Insufficient authority or segregation conflict
+        '422':
+          description: Missing rationale or required approvals
+  /intake/requests/{requestId}/remind:
+    post:
+      operationId: remindDataOwner
+      summary: Send policy-governed reminder for missing data
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Reminder queued
+        '409':
+          description: Request already resolved or expired
+  /governance/rules/{ruleKey}/submit-for-review:
+    post:
+      operationId: submitRuleForReview
+      summary: Submit a versioned rule with source, applicability and tests
+      parameters:
+      - in: path
+        name: ruleKey
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: Rule entered approval lifecycle
+        '422':
+          description: Missing source provenance or required tests
+  /participants:
+    post:
+      operationId: createParticipant
+      summary: Create or invite a participant within the authenticated organization
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParticipantCreate'
+      responses:
+        '201':
+          description: Participant created
+        '409':
+          description: Duplicate or conflicting identity
+        '422':
+          description: Validation failure
+  /intake/forms/{formKey}:
+    get:
+      operationId: getIntakeForm
+      parameters:
+      - in: path
+        name: formKey
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Published form schema and prefilled permitted values
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntakeForm'
+  /intake/submissions:
+    post:
+      operationId: submitIntake
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntakeSubmission'
+      responses:
+        '202':
+          description: Accepted for validation; not yet an accounting posting
+        '409':
+          description: Duplicate submission
+        '422':
+          description: Invalid payload
+  /documents/upload-intents:
+    post:
+      operationId: createDocumentUploadIntent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadIntentRequest'
+      responses:
+        '201':
+          description: Short-lived signed upload URL and document ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadIntent'
+  /data-requests:
+    post:
+      operationId: createDataRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DataRequestCreate'
+      responses:
+        '201':
+          description: Data request created and assigned
+    get:
+      operationId: listDataRequests
+      parameters:
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: participantId
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Paginated data requests
+  /transactions:
+    post:
+      operationId: createEconomicTransaction
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionCreate'
+      responses:
+        '201':
+          description: Transaction created in draft/validating state
+        '409':
+          description: Idempotency conflict
+  /transactions/{transactionId}/validate:
+    post:
+      operationId: validateTransaction
+      parameters:
+      - in: path
+        name: transactionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Checkpoint results; BLOCK/REVIEW do not post
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResult'
+  /transactions/{transactionId}/workflow:
+    post:
+      operationId: startTransactionWorkflow
+      parameters:
+      - in: path
+        name: transactionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Workflow started or resumed
+  /approvals/{approvalId}/decision:
+    post:
+      operationId: decideApproval
+      parameters:
+      - in: path
+        name: approvalId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecision'
+      responses:
+        '200':
+          description: Decision recorded with SOD checks
+        '403':
+          description: Approver lacks authority or violates segregation
+  /journals:
+    post:
+      operationId: createJournalDraft
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JournalDraft'
+      responses:
+        '201':
+          description: Draft created; not posted
+        '422':
+          description: Invalid or unbalanced lines
+  /journals/{journalId}/post:
+    post:
+      operationId: postJournal
+      parameters:
+      - in: path
+        name: journalId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Posted atomically
+        '409':
+          description: Journal already posted, period locked or state conflict
+        '422':
+          description: Failed accounting invariants
+  /exceptions/{exceptionId}/resolve:
+    post:
+      operationId: resolveException
+      parameters:
+      - in: path
+        name: exceptionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExceptionResolution'
+      responses:
+        '202':
+          description: Resolution submitted; independent verification required
+  /periods/{periodId}/close-check:
+    post:
+      operationId: runPeriodCloseCheck
+      parameters:
+      - in: path
+        name: periodId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Close checklist and blockers
+        '409':
+          description: Period cannot be closed
+  /participants/{participantId}/profile:
+    get:
+      operationId: getParticipantProfile
+      parameters:
+      - in: path
+        name: participantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Versioned participant profile with allowed fields and provenance
+        '404':
+          description: Not found in authorized organization scope
+    patch:
+      operationId: proposeParticipantProfileUpdate
+      description: Creates a profile version proposal; sensitive fields and fiscal changes may require confirmation/review.
+      parameters:
+      - in: path
+        name: participantId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - changes
+              - sourceRefs
+              properties:
+                changes:
+                  type: object
+                sourceRefs:
+                  type: array
+                  items:
+                    type: string
+                confirmedByParticipant:
+                  type: boolean
+      responses:
+        '202':
+          description: Profile update submitted for validation
+        '422':
+          description: Invalid or unsupported profile change
+  /documents/{documentId}/verify:
+    post:
+      operationId: verifyDocument
+      parameters:
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Document verification result and evidence provenance
+        '422':
+          description: Document failed validation
+  /transactions/{transactionId}/complete:
+    post:
+      operationId: completeTransactionIntake
+      summary: Evaluate completeness and create missing data requests
+      parameters:
+      - in: path
+        name: transactionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Completeness result
+        '202':
+          description: Missing data requests created
+  /tax/calculation-runs:
+    post:
+      operationId: createTaxCalculationRun
+      description: Reproducible calculation using effective-dated approved rules; does not file a return.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - legalEntityId
+              - periodId
+              - taxType
+              properties:
+                legalEntityId:
+                  type: string
+                  format: uuid
+                periodId:
+                  type: string
+                  format: uuid
+                taxType:
+                  type: string
+                sourceSnapshot:
+                  type: object
+      responses:
+        '202':
+          description: Calculation run queued
+        '422':
+          description: Profile, source, rule or evidence invalid
+  /payroll/runs:
+    post:
+      operationId: createPayrollRun
+      description: Create a draft payroll run from effective-dated employee data and approved incidents.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - legalEntityId
+              - periodStart
+              - periodEnd
+              - payFrequency
+              properties:
+                legalEntityId:
+                  type: string
+                  format: uuid
+                periodStart:
+                  type: string
+                  format: date
+                periodEnd:
+                  type: string
+                  format: date
+                payFrequency:
+                  type: string
+      responses:
+        '202':
+          description: Payroll draft created
+        '422':
+          description: Input data or parameter validation failed
+  /treasury/reconciliations:
+    post:
+      operationId: createBankReconciliation
+      description: Create a reconciliation run; unmatched bank lines remain exceptions.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - bankAccountId
+              - statementBatchId
+              properties:
+                bankAccountId:
+                  type: string
+                  format: uuid
+                statementBatchId:
+                  type: string
+                  format: uuid
+                periodId:
+                  type: string
+                  format: uuid
+      responses:
+        '202':
+          description: Reconciliation queued
+  /periods/{periodId}/close:
+    post:
+      operationId: requestPeriodClose
+      description: Request close approval; server recomputes checklist from module source states.
+      parameters:
+      - in: path
+        name: periodId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Close request submitted
+        '409':
+          description: Blocking checklist items remain
+  /controls/validation-runs:
+    post:
+      operationId: runControls
+      description: Execute approved control/checkpoint definitions against an authorized population.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - scope
+              - controlKeys
+              properties:
+                scope:
+                  type: object
+                controlKeys:
+                  type: array
+                  items:
+                    type: string
+                asOf:
+                  type: string
+                  format: date-time
+      responses:
+        '202':
+          description: Control run started
+  /exceptions/{exceptionId}/reopen:
+    post:
+      operationId: reopenException
+      description: Reopen exception when remediation evidence fails or a new event invalidates prior closure.
+      parameters:
+      - in: path
+        name: exceptionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Exception reopened
+        '403':
+          description: Insufficient authority
+  /entities:
+    post:
+      operationId: createLegalEntity
+      summary: Create legal entity and activate approved configuration
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /counterparties:
+    post:
+      operationId: upsertCounterparty
+      summary: Create or update customer/supplier master data
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /procurement/requests:
+    post:
+      operationId: createPurchaseRequest
+      summary: Create purchase request and run budget checkpoint
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /procurement/orders:
+    post:
+      operationId: createPurchaseOrder
+      summary: Create authorized purchase order
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /procurement/orders/{orderId}/confirm-receipt:
+    post:
+      operationId: confirmGoodsReceipt
+      summary: Confirm goods/service receipt with evidence
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: orderId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /sales/documents:
+    post:
+      operationId: createSalesDocument
+      summary: Create sales document and revenue workflow
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /sales/documents/{documentId}/issue:
+    post:
+      operationId: issueSalesDocument
+      summary: Prepare and issue sales CFDI through authorized integration
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /sales/documents/{documentId}/credit-notes:
+    post:
+      operationId: createCreditNote
+      summary: Create credit note linked to the source document
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /expenses/submissions:
+    post:
+      operationId: submitExpense
+      summary: Submit expense, receipt and business purpose
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /payables/{payableId}/schedule:
+    post:
+      operationId: schedulePayable
+      summary: Prepare payment schedule after payable validation
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: payableId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /receivables/{receivableId}/apply-payment:
+    post:
+      operationId: applyCustomerPayment
+      summary: Apply collection to receivable balance
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: receivableId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /treasury/payment-orders:
+    post:
+      operationId: createPaymentOrder
+      summary: Create payment order without releasing funds
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /treasury/payment-orders/{paymentOrderId}/submit:
+    post:
+      operationId: submitAuthorizedPayment
+      summary: Submit only after policy and approvals; external status may remain unknown
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: paymentOrderId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /treasury/bank-statements/import:
+    post:
+      operationId: importBankStatement
+      summary: Import bank statement for reconciliation
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /treasury/reconciliations/{reconciliationId}/resolve-match:
+    post:
+      operationId: resolveBankMatch
+      summary: Resolve a bank match with reason and evidence
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: reconciliationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /tax/calculation-runs/{runId}/reconcile:
+    post:
+      operationId: reconcileTaxCalculation
+      summary: Reconcile tax calculation to books and source evidence
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /tax/returns/{returnId}/submit:
+    post:
+      operationId: submitAuthorizedTaxReturn
+      summary: Submit authorized tax return through supported authority channel
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: returnId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /payroll/runs/{runId}/validate:
+    post:
+      operationId: validatePayrollRun
+      summary: Run payroll, statutory and accounting validations
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /payroll/runs/{runId}/approve:
+    post:
+      operationId: approvePayrollRun
+      summary: Approve payroll run under segregation policy
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /inventory/movements:
+    post:
+      operationId: createInventoryMovement
+      summary: Record inventory movement with source and location
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /inventory/counts:
+    post:
+      operationId: submitInventoryCount
+      summary: Submit physical count and variance evidence
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /assets:
+    post:
+      operationId: registerFixedAsset
+      summary: Register fixed asset and supporting invoice
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /assets/{assetId}/depreciation-runs:
+    post:
+      operationId: runAssetDepreciation
+      summary: Calculate book/tax depreciation separately
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: assetId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /budgets:
+    post:
+      operationId: createBudget
+      summary: Create versioned budget with approval chain
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /budgets/{budgetId}/check-availability:
+    post:
+      operationId: checkBudgetAvailability
+      summary: Check budget availability for a prospective commitment
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: budgetId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /reports/runs:
+    post:
+      operationId: createReportRun
+      summary: Generate report from consistent ledger snapshot
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /close-runs:
+    post:
+      operationId: startPeriodClose
+      summary: Start close checklist and dependency evaluation
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /audit/findings/{findingId}/corrective-actions:
+    post:
+      operationId: createCorrectiveAction
+      summary: Open corrective action with independent verification
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - in: path
+        name: findingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /practice/clients:
+    post:
+      operationId: createPracticeClient
+      summary: Onboard a client entity into a multi-client accounting practice
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /government/budget-events:
+    post:
+      operationId: recordGovernmentBudgetEvent
+      summary: Record budget event using the public-sector profile
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /governance/rules:
+    post:
+      operationId: createRuleProposal
+      summary: Create versioned rule proposal with source and test references
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+      responses:
+        '202':
+          description: Accepted; result follows the controlled workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '403':
+          description: Forbidden by role, authority or segregation policy
+        '409':
+          description: State, version or idempotency conflict
+        '422':
+          description: Validation, evidence or checkpoint failure
+  /entities/{entityId}:
+    get:
+      operationId: getLegalEntity
+      summary: Get legal entity configuration
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Authorized resource/list in organization scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '404':
+          description: Not found in authorized scope
+  /counterparties/{counterpartyId}:
+    get:
+      operationId: getCounterparty
+      summary: Get counterparty master profile
+      parameters:
+      - in: path
+        name: counterpartyId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Authorized resource/list in organization scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '404':
+          description: Not found in authorized scope
+  /receivables:
+    get:
+      operationId: listReceivables
+      summary: List receivables in authorized entity scope
+      parameters: &id001 []
+      responses:
+        '200':
+          description: Authorized resource/list in organization scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '404':
+          description: Not found in authorized scope
+  /payables:
+    get:
+      operationId: listPayables
+      summary: List payables in authorized entity scope
+      parameters: *id001
+      responses:
+        '200':
+          description: Authorized resource/list in organization scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '404':
+          description: Not found in authorized scope
+  /tax/obligations:
+    get:
+      operationId: listTaxObligations
+      summary: List effective-dated tax obligations
+      parameters: *id001
+      responses:
+        '200':
+          description: Authorized resource/list in organization scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '404':
+          description: Not found in authorized scope
+  /audit/findings:
+    get:
+      operationId: listAuditFindings
+      summary: List audit findings and exceptions
+      parameters: *id001
+      responses:
+        '200':
+          description: Authorized resource/list in organization scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '404':
+          description: Not found in authorized scope
+  /governance/rules/{ruleKey}:
+    get:
+      operationId: getRuleDefinition
+      summary: Get versioned rule definition and provenance
+      parameters:
+      - in: path
+        name: ruleKey
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Authorized resource/list in organization scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceEnvelope'
+        '404':
+          description: Not found in authorized scope
+  /counterparties/{counterpartyId}/change-requests:
+    post:
+      operationId: createCounterpartyChangeRequest
+      description: Submit an evidence-backed, versioned change to critical counterparty data; high-risk fields require
+        independent approval.
+      parameters:
+      - in: path
+        name: counterpartyId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+  /counterparties/{counterpartyId}/versions:
+    get:
+      operationId: listCounterpartyProfileVersions
+      description: List effective-dated counterparty profile versions and provenance.
+      parameters:
+      - in: path
+        name: counterpartyId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+  /documents/{documentId}/link:
+    post:
+      operationId: linkDocumentToEconomicEvent
+      description: Link verified evidence to an economic event; ambiguous or cross-entity links are blocked.
+      parameters:
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+  /data-requests/{requestId}/assign:
+    post:
+      operationId: assignDataRequestOwner
+      description: Assign a missing-data request to an authorized owner within the participant and entity scope.
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+  /data-requests/{requestId}/complete:
+    post:
+      operationId: completeDataRequest
+      description: Submit or accept a response to a data request and resume its workflow only after validation.
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+  /workflows/{workflowId}/transitions:
+    post:
+      operationId: executeWorkflowTransition
+      description: Apply an allowlisted state transition only after preconditions, checkpoints, approval policy
+        and idempotency validation.
+      parameters:
+      - in: path
+        name: workflowId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+  /subledgers/reconciliations:
+    post:
+      operationId: runSubledgerReconciliation
+      description: Reconcile AR/AP balances to general-ledger control accounts by entity, currency and period.
+      parameters: []
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+  /subledgers/{subledgerType}/applications:
+    post:
+      operationId: createSubledgerApplication
+      description: Apply a partial payment, credit note or adjustment to eligible open items with balance and counterparty
+        checks.
+      parameters:
+      - in: path
+        name: subledgerType
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Accepted for validation/workflow processing
+        '400':
+          description: Malformed request
+        '403':
+          description: Actor or entity scope denied
+        '409':
+          description: Conflicting state, stale version or idempotency conflict
+        '422':
+          description: Business rule or schema validation failed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericCommand'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+  schemas:
+    ParticipantCreate:
+      type: object
+      required:
+      - participantType
+      - displayName
+      properties:
+        participantType:
+          type: string
+          enum:
+          - taxpayer
+          - employee
+          - supplier
+          - department
+          - customer
+          - other
+        displayName:
+          type: string
+          minLength: 1
+        email:
+          type: string
+          format: email
+        phoneE164:
+          type: string
+    IntakeForm:
+      type: object
+      required:
+      - formKey
+      - version
+      - fields
+      properties:
+        formKey:
+          type: string
+        version:
+          type: integer
+        fields:
+          type: array
+          items:
+            type: object
+            required:
+            - key
+            - type
+        prefilled:
+          type: object
+    UploadIntentRequest:
+      type: object
+      required:
+      - fileName
+      - declaredMimeType
+      - sizeBytes
+      - sha256
+      - purpose
+      properties:
+        fileName:
+          type: string
+        declaredMimeType:
+          type: string
+        sizeBytes:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[a-fA-F0-9]{64}$
+        purpose:
+          type: string
+    UploadIntent:
+      type: object
+      required:
+      - documentId
+      - uploadUrl
+      - expiresAt
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        uploadUrl:
+          type: string
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+    IntakeSubmission:
+      type: object
+      required:
+      - formKey
+      - formVersion
+      - answers
+      properties:
+        formKey:
+          type: string
+        formVersion:
+          type: integer
+        participantId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        answers:
+          type: object
+        documentIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    DataRequestCreate:
+      type: object
+      required:
+      - participantId
+      - requirementCode
+      - requestedPayload
+      properties:
+        participantId:
+          type: string
+          format: uuid
+        transactionId:
+          type: string
+          format: uuid
+        requirementCode:
+          type: string
+        requestedPayload:
+          type: object
+        dueAt:
+          type: string
+          format: date-time
+    TransactionCreate:
+      type: object
+      required:
+      - legalEntityId
+      - economicEventId
+      - transactionType
+      - transactionDate
+      - currencyCode
+      - grossAmount
+      properties:
+        legalEntityId:
+          type: string
+          format: uuid
+        economicEventId:
+          type: string
+          format: uuid
+        transactionType:
+          type: string
+        transactionDate:
+          type: string
+          format: date
+        currencyCode:
+          type: string
+          minLength: 3
+          maxLength: 3
+        grossAmount:
+          type: string
+          pattern: ^[0-9]+(\.[0-9]{1,6})?$
+    ValidationResult:
+      type: object
+      required:
+      - transactionId
+      - overallStatus
+      - checkpoints
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        overallStatus:
+          type: string
+          enum:
+          - pass
+          - warn
+          - review
+          - block
+        checkpoints:
+          type: array
+          items:
+            type: object
+            required:
+            - checkpointKey
+            - status
+    ApprovalDecision:
+      type: object
+      required:
+      - decision
+      properties:
+        decision:
+          type: string
+          enum:
+          - approved
+          - rejected
+          - returned
+        reason:
+          type: string
+    JournalDraft:
+      type: object
+      required:
+      - legalEntityId
+      - periodId
+      - entryDate
+      - currencyCode
+      - description
+      - lines
+      properties:
+        legalEntityId:
+          type: string
+          format: uuid
+        periodId:
+          type: string
+          format: uuid
+        entryDate:
+          type: string
+          format: date
+        currencyCode:
+          type: string
+        description:
+          type: string
+        transactionId:
+          type: string
+          format: uuid
+        lines:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            required:
+            - accountId
+            - debit
+            - credit
+            properties:
+              accountId:
+                type: string
+                format: uuid
+              debit:
+                type: string
+              credit:
+                type: string
+    ExceptionResolution:
+      type: object
+      required:
+      - resolutionCode
+      - evidenceDocumentIds
+      properties:
+        resolutionCode:
+          type: string
+        explanation:
+          type: string
+        evidenceDocumentIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    DecisionCaseCreate:
+      type: object
+      required:
+      - legal_entity_id
+      - decision_type
+      - question
+      - source_refs
+      properties:
+        legal_entity_id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        decision_type:
+          type: string
+        question:
+          type: string
+          minLength: 8
+        source_refs:
+          type: array
+          items:
+            type: string
+    DecisionCommand:
+      type: object
+      required:
+      - decision_code
+      - decision_reason
+      - snapshot_hash
+      properties:
+        decision_code:
+          enum:
+          - approve
+          - reject
+          - request_info
+          - defer
+          - escalate
+          - select_alternative
+        decision_reason:
+          type: string
+          minLength: 10
+        selected_alternative:
+          type: string
+        snapshot_hash:
+          type: string
+    GenericCommand:
+      type: object
+      required:
+      - legalEntityId
+      - payload
+      properties:
+        legalEntityId:
+          type: string
+          format: uuid
+        effectiveDate:
+          type: string
+          format: date
+        sourceRefs:
+          type: array
+          items:
+            type: object
+            required:
+            - type
+            - id
+            properties:
+              type:
+                type: string
+              id:
+                type: string
+                format: uuid
+              version:
+                type: string
+        expectedVersion:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+      additionalProperties: false
+    ResourceEnvelope:
+      type: object
+      required:
+      - requestId
+      - traceId
+      - status
+      - resourceRef
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        traceId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - accepted
+          - completed
+          - awaiting_information
+          - review
+          - blocked
+          - failed
+          - pending_confirmation
+        resourceRef:
+          type: object
+          required:
+          - type
+          - id
+          properties:
+            type:
+              type: string
+            id:
+              type: string
+              format: uuid
+        requiredActions:
+          type: array
+          items:
+            type: object
+        evidenceRefs:
+          type: array
+          items:
+            type: string
+        ruleVersions:
+          type: array
+          items:
+            type: string
+        errors:
+          type: array
+          items:
+            type: object
+      additionalProperties: false
+    DecisionCaseDetail:
+      type: object
+      required:
+      - decisionCaseId
+      - status
+      - question
+      - snapshotHash
+      - facts
+      - evidenceRefs
+      - ruleRefs
+      - impact
+      - alternatives
+      - authorityRequirements
+      properties:
+        decisionCaseId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        question:
+          type: string
+        snapshotHash:
+          type: string
+          minLength: 64
+          maxLength: 64
+        facts:
+          type: array
+          items:
+            type: object
+        missingFacts:
+          type: array
+          items:
+            type: object
+        evidenceRefs:
+          type: array
+          items:
+            type: object
+        ruleRefs:
+          type: array
+          items:
+            type: object
+        checkpointResults:
+          type: array
+          items:
+            type: object
+        impact:
+          type: object
+        alternatives:
+          type: array
+          items:
+            type: object
+        aiSuggestion:
+          type:
+          - object
+          - 'null'
+        authorityRequirements:
+          type: array
+          items:
+            type: object
+        approvalChain:
+          type: array
+          items:
+            type: object
+      additionalProperties: false
+x-module-endpoint-groups:
+  M01:
+  - /entities
+  - /entities/{entityId}
+  M02:
+  - /counterparties
+  - /counterparties/{counterpartyId}
+  - /counterparties/{counterpartyId}/change-requests
+  - /counterparties/{counterpartyId}/versions
+  M03:
+  - /participants
+  - /participants/{participantId}/profile
+  M04:
+  - /intake/forms/{formKey}
+  - /intake/submissions
+  M05:
+  - /documents/upload-intents
+  - /documents/{documentId}/link
+  - /documents/{documentId}/verify
+  M06:
+  - /data-requests
+  - /data-requests/{requestId}/assign
+  - /data-requests/{requestId}/complete
+  - /intake/requests/{requestId}/remind
+  M07:
+  - /exceptions/{exceptionId}/resolve
+  - /transactions
+  - /transactions/{transactionId}/complete
+  - /transactions/{transactionId}/validate
+  M08:
+  - /approvals/{approvalId}/decision
+  - /transactions/{transactionId}/workflow
+  - /workflows/{workflowId}/transitions
+  M09:
+  - /sales/documents
+  - /sales/documents/{documentId}/credit-notes
+  - /sales/documents/{documentId}/issue
+  M10:
+  - /procurement/orders
+  - /procurement/orders/{orderId}/confirm-receipt
+  - /procurement/requests
+  M11:
+  - /expenses/submissions
+  M12:
+  - /payables
+  - /payables/{payableId}/schedule
+  - /receivables
+  - /receivables/{receivableId}/apply-payment
+  - /subledgers/reconciliations
+  - /subledgers/{subledgerType}/applications
+  M13:
+  - /treasury/bank-statements/import
+  - /treasury/payment-orders
+  - /treasury/payment-orders/{paymentOrderId}/submit
+  - /treasury/reconciliations
+  - /treasury/reconciliations/{reconciliationId}/resolve-match
+  M14:
+  - /journals
+  - /journals/{journalId}/post
+  M15:
+  - /tax/calculation-runs
+  - /tax/calculation-runs/{runId}/reconcile
+  - /tax/obligations
+  - /tax/returns/{returnId}/submit
+  M16:
+  - /payroll/runs
+  - /payroll/runs/{runId}/approve
+  - /payroll/runs/{runId}/validate
+  M17:
+  - /inventory/counts
+  - /inventory/movements
+  M18:
+  - /assets
+  - /assets/{assetId}/depreciation-runs
+  M19:
+  - /budgets
+  - /budgets/{budgetId}/check-availability
+  M20:
+  - /reports/runs
+  M21:
+  - /audit/findings
+  - /audit/findings/{findingId}/corrective-actions
+  - /controls/validation-runs
+  - /exceptions/{exceptionId}/reopen
+  M22:
+  - /close-runs
+  - /periods/{periodId}/close
+  - /periods/{periodId}/close-check
+  M23:
+  - /practice/clients
+  M24:
+  - /government/budget-events
+  M25:
+  - /decision-cases
+  - /decision-cases/{decisionCaseId}
+  - /decision-cases/{decisionCaseId}/decide
+  M26:
+  - /governance/rules
+  - /governance/rules/{ruleKey}
+  - /governance/rules/{ruleKey}/submit-for-review

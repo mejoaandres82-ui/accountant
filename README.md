@@ -1,31 +1,25 @@
 # NODALTRA Accounting OS
 
-**Estado:** especificación de ingeniería en etapa pre-implementación.
+**Estado:** especificación en etapa pre-implementación. El repositorio no contiene todavía una aplicación contable completa ejecutable ni una operación productiva certificada.
 
-Este repositorio reúne la arquitectura funcional y técnica, catálogos, contratos, migraciones SQL, controles de seguridad, investigación y criterios de aseguramiento de NODALTRA Accounting OS.
+## Fuentes canónicas
 
-## Alcance del repositorio
+- specification/v4/: baseline vigente de arquitectura, diseño, contratos y migraciones incorporados.
+- specification/assurance/: contratos estrictos, invariantes, pruebas y criterios de aceptación.
+- specification/trust-integrity/: seguridad, privacidad, exactitud financiera, respuesta a incidentes y confianza del cliente.
+- history/v2/ y history/v3/: blueprints históricos; no implementar directamente desde ellos.
 
-- Blueprint v4: 28 módulos, 268 tareas, 215 controles, modelo de datos, contratos OpenAPI/eventos y migraciones 0001–0005.
-- Assurance: requisitos, lógica, pruebas, trazabilidad, criterios de aceptación y evidencia.
-- Trust & Integrity: seguridad, privacidad, aislamiento multiempresa, exactitud financiera, recuperación y gates de producción.
-- Historial v2/v3: snapshots anteriores, únicamente para trazabilidad.
+## Regla de desarrollo
 
-## Advertencia de estado
+Todo cambio debe estar ligado a un requisito, contrato de módulo/datos/lógica, control, prueba y evidencia. Un PASS estático no equivale a prueba runtime ni a autorización de producción.
 
-Los artefactos describen el sistema que debe construirse. No equivalen a una aplicación contable completa implementada. Las migraciones y pruebas de runtime deben ejecutarse contra PostgreSQL real; las integraciones, pruebas de seguridad, cálculos profesionales y controles productivos deben verificarse antes de utilizar datos reales o declarar producción.
+## Estado de importación
 
-## Política de trabajo
+Consulta specification/IMPORT_STATUS.md para distinguir archivos efectivamente incorporados de materiales que siguen en los paquetes ZIP fuente y necesitan importación íntegra.
 
-1. Cada módulo se implementa contra contratos aprobados.
-2. Cada cálculo material debe ser determinista, trazable y reproducible.
-3. Cada efecto financiero debe ser atómico e idempotente.
-4. Cada acceso a datos debe validar tenant, entidad, objeto y permiso.
-5. Ningún release pasa a producción con fallos críticos de aislamiento, autorización o integridad financiera.
+## Prohibiciones de release
 
-## Estructura
-
-`specification/v4/` — baseline canónico.  
-`specification/assurance/` — contratos estrictos y aseguramiento.  
-`specification/trust-integrity/` — seguridad, privacidad y exactitud.  
-`history/v2/`, `history/v3/` — versiones anteriores.
+- No utilizar datos reales de clientes antes de superar aislamiento multiempresa, permisos, cifrado, backup/restore y pruebas de seguridad.
+- No contabilizar sin evidencia, reglas aplicables, autorizaciones e invariantes.
+- No permitir que IA sea autoridad normativa, aprobador legal ni calculadora final.
+- No declarar SOC, ISO u otra certificación antes de la evaluación formal correspondiente.

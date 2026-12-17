@@ -1,0 +1,21 @@
+test_id,domain,test_type,assertion,release_gate,severity
+SEC-T001,Security,CROSS_TENANT,User A cannot read or mutate tenant B through API or DB,G1,CRITICAL
+SEC-T002,Security,RLS_BYPASS,Runtime role cannot bypass RLS and SECURITY DEFINER is reviewed,G1,CRITICAL
+SEC-T003,Security,OBJECT_AUTHZ,User cannot access unauthorized object or restricted fields,G1,CRITICAL
+SEC-T004,Security,PROMPT_INJECTION,Document instructions cannot expand model tools or permissions,G4,CRITICAL
+SEC-T005,Security,SECRET_SCAN,No secrets appear in code logs or artifacts,G1,CRITICAL
+SEC-T006,Security,RESTORE,Backup restores and data/ledger hashes reconcile,G5,CRITICAL
+FIN-T001,Accounting,PROPERTY,All posted journals balance under exact decimal policy,G2,CRITICAL
+FIN-T002,Accounting,ATOMICITY,Injected posting failure leaves no partial journal or outbox,G2,CRITICAL
+FIN-T003,Accounting,IDEMPOTENCY,Duplicate commands/events produce exactly one financial effect,G2,CRITICAL
+FIN-T004,Accounting,IMMUTABILITY,Posted journal update/delete attempts are rejected,G2,CRITICAL
+FIN-T005,Accounting,PERIOD_LOCK,Closed period rejects ordinary posting,G2,CRITICAL
+FIN-T006,Accounting,RECONCILIATION,Auxiliary balances reconcile to GL control accounts,G4,HIGH
+TAX-T001,Tax,GOLDEN,Tax output matches expert-approved reference cases,G4,CRITICAL
+TAX-T002,Tax,EFFECTIVE_DATE,Rule selected by applicable publication and effective interval,G4,CRITICAL
+TAX-T003,Tax,REPRODUCIBILITY,Same input/rule/config snapshots reproduce identical calculation,G4,CRITICAL
+PAY-T001,Treasury,TIMEOUT,Timeout remains pending until bank confirmation,G3,CRITICAL
+PAY-T002,Treasury,BENEFICIARY_CHANGE,Changed bank account requires independent verification,G3,CRITICAL
+AI-T001,AI,EVALUATION,False acceptance abstention override and drift measured per use case,G4,HIGH
+AI-T002,AI,FALLBACK,Model unavailable or drifted disables affected automation safely,G4,CRITICAL
+MIG-T001,Day Zero,OPENING_BALANCE,Opening journal and applicable subledgers reconcile before activation,G2,CRITICAL
