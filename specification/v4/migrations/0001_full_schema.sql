@@ -265,6 +265,7 @@ CREATE TABLE IF NOT EXISTS "intake"."submissions" (
   CONSTRAINT "ck_submissions_status_values" CHECK ("status" IN ('received', 'validating', 'accepted', 'rejected', 'needs_changes')),
   "submitted_at" timestamptz NOT NULL DEFAULT now(),
   "validated_at" timestamptz,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "uq_submissions_organization_id" UNIQUE ("organization_id", "id")
 );
 
@@ -307,6 +308,7 @@ CREATE TABLE IF NOT EXISTS "operations"."transactions" (
 CREATE TABLE IF NOT EXISTS "workflow"."workflow_cases" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "legal_entity_id" uuid,
   "transaction_id" uuid,
   "workflow_type" text NOT NULL,
@@ -329,6 +331,7 @@ CREATE TABLE IF NOT EXISTS "workflow"."workflow_cases" (
 CREATE TABLE IF NOT EXISTS "workflow"."approvals" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "workflow_case_id" uuid NOT NULL,
   "step_key" text NOT NULL,
   "approver_user_id" uuid NOT NULL,
@@ -360,6 +363,7 @@ CREATE TABLE IF NOT EXISTS "controls"."rule_versions" (
 CREATE TABLE IF NOT EXISTS "controls"."validation_runs" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "transaction_id" uuid,
   "checkpoint_key" text NOT NULL,
   "rule_version_id" uuid,
@@ -392,6 +396,7 @@ CREATE TABLE IF NOT EXISTS "controls"."exceptions" (
 CREATE TABLE IF NOT EXISTS "accounting"."chart_accounts" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "legal_entity_id" uuid NOT NULL,
   "account_code" text NOT NULL,
   "account_name" text NOT NULL,
@@ -453,13 +458,14 @@ CREATE TABLE IF NOT EXISTS "accounting"."journal_lines" (
   "exchange_rate_source" text,
   "exchange_rate_date" date,
   CONSTRAINT "ck_journal_lines_explicit" CHECK ((debit = 0 AND credit > 0) OR (credit = 0 AND debit > 0)),
-  CONSTRAINT "ck_journal_lines_explicit" CHECK ((transaction_currency_code IS NULL AND transaction_debit IS NULL AND transaction_credit IS NULL AND exchange_rate IS NULL AND exchange_rate_source IS NULL AND exchange_rate_date IS NULL) OR (transaction_currency_code IS NOT NULL AND transaction_debit IS NOT NULL AND transaction_credit IS NOT NULL AND exchange_rate IS NOT NULL AND exchange_rate > 0 AND exchange_rate_source IS NOT NULL AND exchange_rate_date IS NOT NULL AND ((transaction_debit = 0 AND transaction_credit > 0) OR (transaction_credit = 0 AND transaction_debit > 0)))),
+  CONSTRAINT "ck_journal_lines_transaction_currency_consistency" CHECK ((transaction_currency_code IS NULL AND transaction_debit IS NULL AND transaction_credit IS NULL AND exchange_rate IS NULL AND exchange_rate_source IS NULL AND exchange_rate_date IS NULL) OR (transaction_currency_code IS NOT NULL AND transaction_debit IS NOT NULL AND transaction_credit IS NOT NULL AND exchange_rate IS NOT NULL AND exchange_rate > 0 AND exchange_rate_source IS NOT NULL AND exchange_rate_date IS NOT NULL AND ((transaction_debit = 0 AND transaction_credit > 0) OR (transaction_credit = 0 AND transaction_debit > 0)))),
   CONSTRAINT "uq_journal_lines_organization_id" UNIQUE ("organization_id", "id")
 );
 
 CREATE TABLE IF NOT EXISTS "treasury"."bank_accounts" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "legal_entity_id" uuid NOT NULL,
   "bank_name" text NOT NULL,
   "account_reference_masked" text NOT NULL,
@@ -474,6 +480,7 @@ CREATE TABLE IF NOT EXISTS "treasury"."bank_accounts" (
 CREATE TABLE IF NOT EXISTS "treasury"."bank_transactions" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "bank_account_id" uuid NOT NULL,
   "external_reference" text,
   "booking_date" date NOT NULL,
@@ -490,6 +497,7 @@ CREATE TABLE IF NOT EXISTS "treasury"."bank_transactions" (
 CREATE TABLE IF NOT EXISTS "treasury"."reconciliation_matches" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "bank_transaction_id" uuid NOT NULL,
   "transaction_id" uuid,
   "journal_line_id" uuid,
@@ -507,6 +515,7 @@ CREATE TABLE IF NOT EXISTS "treasury"."reconciliation_matches" (
 CREATE TABLE IF NOT EXISTS "integrations"."inbox_events" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "provider" text NOT NULL,
   "external_event_id" text NOT NULL,
   "payload_hash" char(64) NOT NULL,
@@ -521,6 +530,7 @@ CREATE TABLE IF NOT EXISTS "integrations"."inbox_events" (
 CREATE TABLE IF NOT EXISTS "integrations"."outbox_events" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "aggregate_type" text NOT NULL,
   "aggregate_id" uuid NOT NULL,
   "event_type" text NOT NULL,
@@ -534,6 +544,7 @@ CREATE TABLE IF NOT EXISTS "integrations"."outbox_events" (
 CREATE TABLE IF NOT EXISTS "audit"."audit_events" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "actor_type" text NOT NULL,
   "actor_id" text,
   "action" text NOT NULL,
@@ -582,6 +593,7 @@ CREATE TABLE IF NOT EXISTS "payroll"."payroll_runs" (
 CREATE TABLE IF NOT EXISTS "payroll"."payroll_items" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "payroll_run_id" uuid NOT NULL,
   "employee_counterparty_id" uuid NOT NULL,
   "concept_code" text NOT NULL,
@@ -595,6 +607,7 @@ CREATE TABLE IF NOT EXISTS "payroll"."payroll_items" (
 CREATE TABLE IF NOT EXISTS "inventory"."stock_movements" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "legal_entity_id" uuid NOT NULL,
   "item_id" uuid NOT NULL,
   "warehouse_id" uuid NOT NULL,
@@ -610,6 +623,7 @@ CREATE TABLE IF NOT EXISTS "inventory"."stock_movements" (
 CREATE TABLE IF NOT EXISTS "assets"."fixed_assets" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "legal_entity_id" uuid NOT NULL,
   "asset_tag" text NOT NULL,
   "description" text NOT NULL,
@@ -629,6 +643,7 @@ CREATE TABLE IF NOT EXISTS "assets"."fixed_assets" (
 CREATE TABLE IF NOT EXISTS "budget"."budget_lines" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "organization_id" uuid NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
   "legal_entity_id" uuid NOT NULL,
   "budget_id" uuid NOT NULL,
   "line_code" text NOT NULL,
