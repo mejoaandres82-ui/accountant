@@ -37,9 +37,14 @@ export async function validateDocument(file: File, maxBytes = DEFAULT_MAX_BYTES)
     mimeType = "image/jpeg";
     extension = "jpg";
   } else {
-    const prefix = new TextDecoder("utf-8", { fatal: false })
-      .decode(bytes.slice(0, Math.min(bytes.length, 4096))).trimStart();
-    if (prefix.startsWith("<") && !/<!DOCTYPE|<!ENTITY/i.test(prefix)) {
+    let xmlText = "";
+    try {
+      // XML uploads are quarantined, but reject DTD/entity declarations anywhere in the document.
+      xmlText = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      xmlText = "";
+    }
+    if (xmlText.trimStart().startsWith("<") && !/<!DOCTYPE|<!ENTITY/i.test(xmlText)) {
       mimeType = "application/xml";
       extension = "xml";
     } else {
