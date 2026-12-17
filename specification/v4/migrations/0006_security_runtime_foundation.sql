@@ -342,7 +342,6 @@ GRANT EXECUTE ON FUNCTION platform.list_my_memberships(text) TO nodaltra_api_run
 GRANT EXECUTE ON FUNCTION platform.establish_request_context(uuid,text) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION platform.has_permission(text) TO nodaltra_api_runtime;
 GRANT SELECT ON tenancy.organizations,tenancy.legal_entities TO nodaltra_api_runtime;
-GRANT SELECT ON identity.users,identity.memberships TO nodaltra_api_runtime;
 GRANT SELECT,INSERT ON documents.documents TO nodaltra_api_runtime;
 GRANT SELECT,INSERT ON security.idempotency_records TO nodaltra_api_runtime;
 GRANT INSERT ON security.events,audit.audit_events,integrations.outbox_events TO nodaltra_api_runtime;
