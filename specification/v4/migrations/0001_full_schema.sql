@@ -453,7 +453,7 @@ CREATE TABLE IF NOT EXISTS "accounting"."journal_lines" (
   "exchange_rate_source" text,
   "exchange_rate_date" date,
   CONSTRAINT "ck_journal_lines_explicit" CHECK ((debit = 0 AND credit > 0) OR (credit = 0 AND debit > 0)),
-  CONSTRAINT "ck_journal_lines_explicit" CHECK ((transaction_currency_code IS NULL AND transaction_debit IS NULL AND transaction_credit IS NULL AND exchange_rate IS NULL AND exchange_rate_source IS NULL AND exchange_rate_date IS NULL) OR (transaction_currency_code IS NOT NULL AND transaction_debit IS NOT NULL AND transaction_credit IS NOT NULL AND exchange_rate IS NOT NULL AND exchange_rate > 0 AND exchange_rate_source IS NOT NULL AND exchange_rate_date IS NOT NULL AND ((transaction_debit = 0 AND transaction_credit > 0) OR (transaction_credit = 0 AND transaction_debit > 0)))),
+  CONSTRAINT "ck_journal_lines_transaction_currency_consistency" CHECK ((transaction_currency_code IS NULL AND transaction_debit IS NULL AND transaction_credit IS NULL AND exchange_rate IS NULL AND exchange_rate_source IS NULL AND exchange_rate_date IS NULL) OR (transaction_currency_code IS NOT NULL AND transaction_debit IS NOT NULL AND transaction_credit IS NOT NULL AND exchange_rate IS NOT NULL AND exchange_rate > 0 AND exchange_rate_source IS NOT NULL AND exchange_rate_date IS NOT NULL AND ((transaction_debit = 0 AND transaction_credit > 0) OR (transaction_credit = 0 AND transaction_debit > 0)))),
   CONSTRAINT "uq_journal_lines_organization_id" UNIQUE ("organization_id", "id")
 );
 
