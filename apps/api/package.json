@@ -14,9 +14,8 @@
     "postgres": "^3.4.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20261217.0",
-    "typescript": "^5.9.3",
-    "vitest": "^4.0.15",
-    "wrangler": "^4.53.0"
+    "typescript": "5.9.3",
+    "vitest": "4.0.15",
+    "wrangler": "4.53.0"
   }
 }
