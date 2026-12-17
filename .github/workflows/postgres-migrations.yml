@@ -1,0 +1,49 @@
+name: PostgreSQL migration and tenant-security tests
+
+on:
+  push:
+    branches:
+      - feat/accounting-os-foundation-v1
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  migrate-and-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: nodaltra_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nodaltra_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Apply ordered migrations to a clean PostgreSQL 17 database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          for migration in specification/v4/migrations/000*.sql; do
+            echo "Applying $migration"
+            psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Verify schema and RLS coverage
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/schema-assertions.sql
+      - name: Verify tenant isolation, permissions and append-only audit
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/tenant-isolation.sql

@@ -1,0 +1,28 @@
+name: API typecheck and tests
+
+on:
+  push:
+    branches:
+      - feat/accounting-os-foundation-v1
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package.json
+      - name: Install API dependencies
+        working-directory: apps/api
+        run: npm install --no-audit --no-fund
+      - name: Typecheck API
+        working-directory: apps/api
+        run: npm run typecheck
+      - name: Run API unit tests
+        working-directory: apps/api
+        run: npm test
