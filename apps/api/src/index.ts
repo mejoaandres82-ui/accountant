@@ -14,6 +14,24 @@ function allowedOrigins(env: Env): Set<string> {
   return new Set((env.CORS_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
 }
 
+function maxDocumentBytes(env: Env): number {
+  const configured = Number(env.MAX_DOCUMENT_BYTES ?? DEFAULT_MAX_BYTES);
+  if (!Number.isSafeInteger(configured) || configured < 1024 || configured > 50 * 1024 * 1024) {
+    throw new HttpError(503, "INVALID_UPLOAD_LIMIT", "The document upload limit is not configured correctly.");
+  }
+  return configured;
+}
+
+async function hashRequest(payload: { fileHash: string; legalEntityId: string | null; documentType: string }): Promise<string> {
+  const canonical = JSON.stringify({
+    fileHash: payload.fileHash,
+    legalEntityId: payload.legalEntityId,
+    documentType: payload.documentType
+  });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
 function withSecurityHeaders(response: Response, request: Request, env: Env): Response {
   const headers = new Headers(response.headers);
   const origin = request.headers.get("origin");
@@ -76,9 +94,13 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
   const organizationId = assertUuid(orgId);
   if (!env.DOCUMENTS) throw new HttpError(503, "DOCUMENT_STORAGE_NOT_CONFIGURED", "Document storage is not configured.");
 
-  const maxBytes = Number(env.MAX_DOCUMENT_BYTES ?? DEFAULT_MAX_BYTES);
-  const contentLength = Number(request.headers.get("content-length") ?? "0");
-  if (contentLength > maxBytes + 128 * 1024) {
+  const maxBytes = maxDocumentBytes(env);
+  const contentLengthHeader = request.headers.get("content-length");
+  if (!contentLengthHeader) {
+    throw new HttpError(411, "CONTENT_LENGTH_REQUIRED", "Content-Length is required for document uploads.");
+  }
+  const contentLength = Number(contentLengthHeader);
+  if (!Number.isSafeInteger(contentLength) || contentLength < 1 || contentLength > maxBytes + 128 * 1024) {
     throw new HttpError(413, "DOCUMENT_SIZE_NOT_ALLOWED", "The request exceeds the upload limit.");
   }
 
@@ -97,6 +119,11 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
   const typeRaw = form.get("documentType");
   const acceptedTypes = new Set(["unclassified", "invoice", "receipt", "bank_statement", "payroll_support", "contract", "other"]);
   const documentType = typeof typeRaw === "string" && acceptedTypes.has(typeRaw) ? typeRaw : "unclassified";
+  const requestHash = await hashRequest({
+    fileHash: validated.sha256,
+    legalEntityId,
+    documentType
+  });
   const db = getDb(env);
 
   const existing = await db.begin(async (tx) => {
@@ -125,7 +152,7 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
   });
 
   if (existing) {
-    if (String(existing.request_hash).trim() !== validated.sha256) {
+    if (String(existing.request_hash).trim() !== requestHash) {
       throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key was already used for a different document.");
     }
     return json({ documentId: existing.resource_id, status: "quarantined", idempotentReplay: true });
@@ -153,16 +180,16 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
 
       const reservation = await tx.unsafe(
         "INSERT INTO security.idempotency_records (organization_id,actor_user_id,scope_key,idempotency_key,request_hash,resource_type,resource_id,response_status) VALUES ($1::uuid,$2::uuid,'document.upload',$3,$4,'document',$5::uuid,201) ON CONFLICT (organization_id,scope_key,idempotency_key) DO NOTHING RETURNING id",
-        [organizationId, ctx.user_id, idempotencyKey, validated.sha256, documentId]
+        [organizationId, ctx.user_id, idempotencyKey, requestHash, documentId]
       );
 
       if (!reservation.length) {
         const prior = await tx.unsafe(
-          "SELECT request_hash,resource_id FROM security.idempotency_records WHERE organization_id=$1::uuid AND scope_key='document.upload' AND idempotency_key=$2",
+          "SELECT actor_user_id,request_hash,resource_id FROM security.idempotency_records WHERE organization_id=$1::uuid AND scope_key='document.upload' AND idempotency_key=$2",
           [organizationId, idempotencyKey]
         );
         const priorRow = prior[0];
-        if (!priorRow || String(priorRow.request_hash).trim() !== validated.sha256 || !priorRow.resource_id) {
+        if (!priorRow || String(priorRow.actor_user_id) !== String(ctx.user_id) || String(priorRow.request_hash).trim() !== requestHash || !priorRow.resource_id) {
           throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key conflicts with another request.");
         }
         replay = String(priorRow.resource_id);
@@ -212,13 +239,15 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
 }
 
 async function route(request: Request, env: Env, traceId: string): Promise<Response> {
+  const origin = request.headers.get("origin");
   if (request.method === "OPTIONS") {
-    const origin = request.headers.get("origin");
-    const origins = new Set((env.CORS_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
-    if (!origin || !origins.has(origin)) {
+    if (!origin || !allowedOrigins(env).has(origin)) {
       throw new HttpError(403, "CORS_ORIGIN_DENIED", "Origin is not allowed.");
     }
     return new Response(null, { status: 204 });
+  }
+  if (origin && !allowedOrigins(env).has(origin)) {
+    throw new HttpError(403, "CORS_ORIGIN_DENIED", "Origin is not allowed.");
   }
 
   const url = new URL(request.url);
