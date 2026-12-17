@@ -20,14 +20,18 @@ VALUES
 ON CONFLICT DO NOTHING;
 
 -- Runtime role must not be privileged enough to bypass tenant policies or post journals directly.
-DO $$
+-- Evaluate object privileges as the migration/test owner, before switching to the restricted role.
+DO $
 DECLARE v_super boolean; v_bypass boolean;
 BEGIN
   SELECT rolsuper,rolbypassrls INTO v_super,v_bypass FROM pg_roles WHERE rolname='nodaltra_api_runtime';
   IF COALESCE(v_super,true) OR COALESCE(v_bypass,true) THEN
     RAISE EXCEPTION 'API runtime has privileged role attributes';
   END IF;
-END $$;
+  IF has_table_privilege('nodaltra_api_runtime','accounting.journal_entries','INSERT') THEN
+    RAISE EXCEPTION 'API runtime must not insert journal entries directly';
+  END IF;
+END $;
 
 BEGIN;
 SET LOCAL ROLE nodaltra_api_runtime;
@@ -47,9 +51,6 @@ BEGIN
   END IF;
   IF platform.has_permission('payment.release') IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'Accountant must not receive payment.release by default';
-  END IF;
-  IF has_table_privilege(current_user,'accounting.journal_entries','INSERT') THEN
-    RAISE EXCEPTION 'API runtime must not insert journal entries directly';
   END IF;
 END $$;
 
