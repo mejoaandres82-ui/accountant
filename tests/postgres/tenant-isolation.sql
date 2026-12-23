@@ -207,7 +207,7 @@ SELECT * FROM platform.accept_client_invitation(
   'Client Redemption Test',
   gen_random_uuid()
 );
-DO $
+DO $$
 DECLARE v_count integer;
 BEGIN
   SELECT count(*) INTO v_count FROM practice.client_access_invitations;
@@ -228,7 +228,7 @@ BEGIN
      OR platform.has_permission('client.invite') IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'Redemption did not create the least-privilege client membership';
   END IF;
-END $;
+END $$;
 ROLLBACK;
 
 -- Audit history must reject mutation even for a database owner; corrections use new events.
