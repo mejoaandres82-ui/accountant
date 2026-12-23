@@ -10,6 +10,9 @@ This is the first executable API slice on top of the v4 database model. It imple
 - GET /api/v1/orgs/:orgId/legal-entities — lists entities after membership and permission checks.
 - POST /api/v1/orgs/:orgId/documents — validates PDF/XML/JPEG/PNG signatures, stores originals in private R2 and creates a quarantined record, idempotency record, audit event and outbox event atomically in PostgreSQL.
 
+- GET /api/v1/orgs/:orgId/documents — permission-aware document workbench listing with status/type/entity filters, contributor own-document restriction, and bounded keyset pagination.
+- GET /api/v1/orgs/:orgId/documents/:documentId — reads document metadata for an authorized organization member; contributors can read only their own uploads. Storage keys and object credentials are never returned.
+
 ## Required production environment
 
 Production is configured through the GitHub Environment named `production`; do not commit real identifiers or credentials into this file or `wrangler.toml`.
