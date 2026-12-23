@@ -284,6 +284,9 @@ async function loadOrganizations(): Promise<void> {
 
 async function loadOrganization(): Promise<void> {
   if (!activeOrganizationId) return;
+  inAppNotifications = [];
+  unreadNotificationCount = 0;
+  renderInAppNotifications();
   try {
     setMessage("Cargando información de la organización…");
     const [entities] = await Promise.all([
