@@ -1,0 +1,109 @@
+openapi: 3.1.0
+info:
+  title: NODALTRA Agro to Accountant OS Integration
+  version: 1.0.0
+  description: Tenant-mapped, idempotent financial event intake. Events are captured as draft transactions and are never auto-posted.
+servers:
+  - url: https://{accountantWorker}
+    variables:
+      accountantWorker:
+        default: accounting-api.example.invalid
+paths:
+  /api/v1/orgs/{orgId}/integrations/nodaltra-agro:
+    parameters:
+      - name: orgId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: List Agro tenant connections without credential material
+      security: [{ oidcBearer: [] }]
+      responses:
+        "200": { description: Connection metadata }
+        "403": { description: Missing integration.manage permission }
+    post:
+      summary: Create or rotate a per-tenant Agro bearer credential
+      security: [{ oidcBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sourceTenantId, legalEntityId]
+              properties:
+                sourceTenantId: { type: string, format: uuid }
+                legalEntityId: { type: string, format: uuid }
+      responses:
+        "201": { description: Credential returned once; store it securely in the matching Agro tenant }
+        "403": { description: Membership or integration.manage permission denied }
+        "409": { description: Agro tenant is already mapped to another Accountant organization }
+  /api/v1/orgs/{orgId}/integrations/nodaltra-agro/revoke:
+    post:
+      summary: Revoke one mapped Agro tenant credential
+      security: [{ oidcBearer: [] }]
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceTenantId]
+              properties:
+                sourceTenantId: { type: string, format: uuid }
+      responses:
+        "200": { description: Credential revoked }
+        "404": { description: Connection not found }
+  /api/v1/integrations/nodaltra-agro/events:
+    post:
+      summary: Ingest one structured financial event from an Agro tenant
+      security: [{ agroTenantBearer: [] }]
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sourceTenantId, externalEventId, eventType, occurredAt, description, transaction, metadata]
+              properties:
+                sourceTenantId: { type: string, format: uuid }
+                externalEventId: { type: string, minLength: 1, maxLength: 128 }
+                eventType:
+                  type: string
+                  enum: [agro.input_purchase, agro.loss_recorded, agro.marketplace_settlement_issued, agro.marketplace_payment_confirmed]
+                occurredAt: { type: string, format: date-time }
+                description: { type: string, minLength: 1, maxLength: 240 }
+                transaction:
+                  type: object
+                  required: [date, currencyCode, amountMxn]
+                  properties:
+                    date: { type: string, format: date }
+                    currencyCode: { type: string, const: MXN }
+                    amountMxn: { type: string, pattern: '^(?:0|[1-9][0-9]{0,13})(?:[.][0-9]{1,6})?$' }
+                metadata: { type: object, maxProperties: 40 }
+      responses:
+        "202": { description: Event accepted and stored as a draft transaction; no journal is posted }
+        "200": { description: Identical replay; original record IDs returned }
+        "401": { description: Invalid, revoked or mismatched tenant credential }
+        "409": { description: External event ID reused with a different payload }
+components:
+  securitySchemes:
+    oidcBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    agroTenantBearer:
+      type: http
+      scheme: bearer
