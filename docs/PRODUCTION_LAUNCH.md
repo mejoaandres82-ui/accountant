@@ -13,7 +13,7 @@
 - API TypeScript and document validation tests.
 - Manual Cloudflare deployment pipeline with resource, database and OIDC preflight.
 
-The API currently exposes health, membership discovery, legal-entity listing and quarantined document intake. It does not implement all 28 modules or a complete accountant/customer UI.
+The API currently exposes health, membership discovery, legal-entity listing, quarantined document intake, permission-aware document listing and document metadata detail. The `apps/portal` web workbench is implemented and CI-verified for OIDC/PKCE configuration, membership selection, document listing/detail and quarantine upload. It is not yet deployed or connected to a production identity provider.
 
 ## Production deployment safety gate
 
@@ -37,7 +37,7 @@ Never commit these values, put them in `wrangler.toml`, or paste them into issue
 | `OIDC_ISSUER` | HTTPS issuer URL of the production identity provider |
 | `OIDC_AUDIENCE` | Exact audience expected by the Worker |
 | `OIDC_JWKS_URL` | HTTPS JWKS endpoint for that issuer |
-| `CORS_ORIGINS` | Comma-separated exact HTTPS frontend origins; wildcard is rejected |
+| `CORS_ORIGINS` | Comma-separated exact HTTPS frontend origins (including the production portal host); wildcard is rejected |
 | `WORKER_BASE_URL` | HTTPS base URL of the deployed `nodaltra-accounting-api` Worker |
 
 The preflight verifies the Hyperdrive configuration name, origin host and database against `ACCOUNTING_DATABASE_URL`; it refuses to reuse the existing shared `nodaltra-postgres` Hyperdrive. It also verifies the private R2 bucket exists and refuses to proceed if R2 is not enabled or the bucket is missing.
@@ -48,8 +48,10 @@ The preflight verifies the Hyperdrive configuration name, origin host and databa
 2. Create the private bucket `nodaltra-accounting-documents`. Do not enable public bucket access or an `r2.dev` public domain.
 3. Provision a **separate, empty PostgreSQL database** for accounting. Do not reuse `nodaltra-postgres` or another application's Supabase database.
 4. Create Hyperdrive named `nodaltra-accounting-postgres` pointing at that dedicated database, with TLS enabled. Store only its opaque ID in the GitHub Environment variable. The direct migration URL must resolve to the same origin host and database; the preflight verifies that match.
-5. Configure the production identity provider and CORS origin. The values must be the real production issuer/audience/JWKS and real frontend origin—not example placeholders.
-6. Create the GitHub Environment `production`; enable required reviewers / deployment protection if the owner wants an approval gate. Add the secrets and variables in the tables above.
+5. Configure the production identity provider and register the portal as an OIDC public SPA client using Authorization Code + PKCE. Register the exact portal callback and logout URIs. The values must be the real production issuer/audience/JWKS and real frontend origin—not example placeholders.
+6. Provision the first organization, legal entity, identity subject and active membership using a controlled administrative procedure. Self-service organization creation is not implemented.
+7. Build `apps/portal` with its public `VITE_*` values and deploy the `dist/` output to the approved static host; set the exact deployed origin in `CORS_ORIGINS`.
+8. Create the GitHub Environment `production`; enable required reviewers / deployment protection if the owner wants an approval gate. Add the secrets and variables in the tables above.
 
 ## What the workflow does
 
@@ -68,8 +70,9 @@ The migration step is intended for a newly provisioned, dedicated, empty databas
 - [ ] Import and verify all 80 original v4 and 26 original Trust ZIP contents in GitHub (the working migrations in this branch are not a substitute for the full original source archive).
 - [ ] Reconcile the complete original 98-path / 105-operation OpenAPI contract with the currently consolidated contract.
 - [ ] Implement and review all business modules, including journal workflows, close, tax, payroll, bank/CFDI and integrations.
-- [ ] Add a customer/accountant UI; the current repository contains an API foundation, not a full portal.
-- [ ] Integrate malware scanning and a reviewed accept/reject workflow. Current uploads remain quarantined.
+- [ ] Complete organization/user provisioning, invitation and tenant administration; the portal currently requires an existing active membership.
+- [ ] Deploy the portal static bundle to a controlled HTTPS host and verify real OIDC login and API CORS end to end.
+- [ ] Integrate malware scanning and a reviewed accept/reject workflow. The portal can upload/list/read metadata, but current uploads remain quarantined and there is no download/preview route.
 - [ ] Add accounting golden tests (balanced entries, period close, reversals, duplicate invoices, rounding, tax rules, reconciliation) and an accountant-reviewed test corpus.
 - [ ] Add API contract/integration/E2E tests, backup/restore drill, security review/penetration testing, monitoring and incident runbooks.
 - [ ] Verify actual OIDC claims, role provisioning, secret rotation and production CORS from a real staging environment.

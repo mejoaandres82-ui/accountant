@@ -6,7 +6,8 @@
 
 - API Cloudflare Worker con autenticación OIDC/JWKS, contexto de organización y autorización basada en membresía/permisos.
 - Descubrimiento de membresías y entidades legales.
-- Recepción de documentos en cuarentena privada R2, con validación de firma/tipo, límite de tamaño, hash, idempotencia, auditoría y outbox.
+- API de documentos: carga en cuarentena, listado filtrado y consulta de metadatos con permisos `document.read` / `document.read_own`.
+- Portal web en `apps/portal`: login OIDC/PKCE configurable, selector de organización/entidad, workbench documental, detalle y carga a cuarentena.
 - Migraciones PostgreSQL 0001–0006, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
 - Pruebas PostgreSQL 17 de migraciones, esquema, RLS, aislamiento entre tenants y auditoría append-only.
 - Pruebas unitarias y typecheck de la API.
@@ -14,7 +15,7 @@
 
 ## Qué no está terminado
 
-No se ha implementado todavía el producto completo de 28 módulos, el portal del cliente/contador, la contabilización/asientos, cierres, impuestos, nómina, conectores SAT/CFDI/bancos/IMSS ni el flujo de aceptación documental con antivirus. Los documentos recibidos permanecen en cuarentena. No usar con expedientes reales ni ofrecer como contabilidad automatizada hasta cerrar las puertas de lanzamiento.
+El portal actual es una primera superficie documental, no el sistema contable completo. Faltan la provisión de usuarios/organizaciones, aceptación documental tras antivirus, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad, base dedicada, Hyperdrive, R2 y hosting de producción aún no están conectados. Los documentos recibidos permanecen en cuarentena. No usar con expedientes reales ni ofrecer como contabilidad automatizada hasta cerrar las puertas de lanzamiento.
 
 ## Fuentes y especificaciones
 
@@ -49,3 +50,5 @@ Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de pr
 - [Roadmap, gates de lanzamiento y validación](docs/ROADMAP_AND_GATES_2027_2028.md)
 
 Estos documentos son estrategia y especificación. No cambian el estado operativo descrito en este README ni autorizan el uso con datos reales.
+
+- [Conexión del portal, OIDC y runbook de release](docs/PORTAL_SETUP.md)
