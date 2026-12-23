@@ -63,6 +63,22 @@ INSERT INTO documents.documents (
  repeat('a',64),'quarantined','{}'::jsonb
 );
 
+INSERT INTO documents.document_storage_objects (
+ id,organization_id,document_id,bucket,object_key,sha256,mime_type,byte_size,encryption_key_ref
+) VALUES (
+ 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa22','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+ 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa21','postgresql','tenant/a/test.pdf',repeat('a',64),
+ 'application/pdf',5,'test-provider-managed'
+);
+
+INSERT INTO documents.document_storage_payloads (
+ organization_id,storage_object_id,content,sha256,byte_size
+) VALUES (
+ 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+ 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa22',
+ decode('255044462d','hex'),repeat('a',64),5
+);
+
 INSERT INTO audit.audit_events (
  organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata
 ) VALUES (
@@ -106,6 +122,11 @@ BEGIN
     FROM documents.documents
    WHERE organization_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid;
   IF v_count <> 0 THEN RAISE EXCEPTION 'Tenant B can read Tenant A documents'; END IF;
+
+  SELECT count(*) INTO v_count
+    FROM documents.document_storage_payloads
+   WHERE organization_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid;
+  IF v_count <> 0 THEN RAISE EXCEPTION 'Tenant B can read Tenant A document payloads'; END IF;
 END $$;
 ROLLBACK;
 
