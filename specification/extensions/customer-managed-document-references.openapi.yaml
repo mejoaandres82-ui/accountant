@@ -104,6 +104,13 @@ paths:
           description: Invalid filter or cursor.
         '403':
           description: Insufficient permission.
+    post:
+      operationId: binaryDocumentUploadDisabled
+      deprecated: true
+      summary: Binary file upload is disabled in the no-storage release mode
+      responses:
+        '410':
+          description: BINARY_UPLOAD_DISABLED. Register a private customer-managed reference instead.
   /api/v1/orgs/{orgId}/documents/{documentId}:
     get:
       operationId: getDocumentWorkbenchItem
