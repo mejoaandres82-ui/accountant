@@ -1,0 +1,32 @@
+name: Portal typecheck and build
+
+on:
+  pull_request:
+    paths:
+      - "apps/portal/**"
+      - ".github/workflows/portal-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/portal/**"
+      - ".github/workflows/portal-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  portal:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/portal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/portal/package.json
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
