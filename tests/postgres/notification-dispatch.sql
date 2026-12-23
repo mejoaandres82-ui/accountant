@@ -88,6 +88,10 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'API runtime cannot invoke the scheduled notification dispatcher';
   END IF;
+  IF NOT has_table_privilege('nodaltra_worker_runtime','practice.in_app_notifications','SELECT')
+     OR NOT has_table_privilege('nodaltra_worker_runtime','practice.in_app_notifications','INSERT') THEN
+    RAISE EXCEPTION 'Notification worker requires SELECT for dedupe and INSERT for dispatch';
+  END IF;
   IF has_table_privilege('nodaltra_api_runtime','practice.in_app_notifications','INSERT') THEN
     RAISE EXCEPTION 'API runtime must not insert notifications directly';
   END IF;
