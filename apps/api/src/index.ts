@@ -60,7 +60,10 @@ function handleOptions(request: Request, env: Env): Response | undefined {
 
 async function getMemberships(request: Request, env: Env): Promise<Response> {
   const auth = await authenticate(request, env);
-  const rows = await getDb(env).unsafe("SELECT * FROM platform.list_my_memberships($1)", [auth.subject]);
+  const rows = await getDb(env).begin(async (tx) => {
+    await tx.unsafe("SET LOCAL ROLE nodaltra_api_runtime");
+    return tx.unsafe("SELECT * FROM platform.list_my_memberships($1)", [auth.subject]);
+  });
   return json({
     userId: rows[0]?.user_id ?? null,
     organizations: rows.map((row) => ({
@@ -77,6 +80,7 @@ async function listLegalEntities(request: Request, env: Env, orgId: string): Pro
   const auth = await authenticate(request, env);
   const organizationId = assertUuid(orgId);
   const entities = await getDb(env).begin(async (tx) => {
+    await tx.unsafe("SET LOCAL ROLE nodaltra_api_runtime");
     await tx.unsafe("SELECT * FROM platform.establish_request_context($1::uuid,$2)", [organizationId, auth.subject]);
     const permission = await tx.unsafe("SELECT platform.has_permission('legal_entity.read') AS allowed");
     if (permission[0]?.allowed !== true) {
@@ -124,6 +128,7 @@ async function uploadDocument(request: Request, env: Env, orgId: string, traceId
   const storageKey = "tenant/" + organizationId + "/documents/" + documentId + "/" + validated.sha256 + "." + validated.extension;
 
   const outcome = await getDb(env).begin(async (tx) => {
+    await tx.unsafe("SET LOCAL ROLE nodaltra_api_runtime");
     const contexts = await tx.unsafe(
       "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
       [organizationId, auth.subject]
@@ -220,6 +225,7 @@ async function listDocuments(request: Request, env: Env, orgId: string): Promise
   const limit = Number.isSafeInteger(rawLimit) ? Math.max(1, Math.min(rawLimit, 100)) : 50;
 
   const rows = await getDb(env).begin(async (tx) => {
+    await tx.unsafe("SET LOCAL ROLE nodaltra_api_runtime");
     const contexts = await tx.unsafe(
       "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
       [organizationId, auth.subject]
@@ -265,6 +271,7 @@ async function downloadDocument(request: Request, env: Env, orgId: string, docum
   const documentId = assertUuid(documentIdRaw);
 
   const row = await getDb(env).begin(async (tx) => {
+    await tx.unsafe("SET LOCAL ROLE nodaltra_api_runtime");
     const contexts = await tx.unsafe(
       "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
       [organizationId, auth.subject]
@@ -331,7 +338,10 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return json({ status: "live", traceId });
   }
   if (request.method === "GET" && url.pathname === "/health/ready") {
-    await getDb(env).unsafe("SELECT 1 AS ready");
+    await getDb(env).begin(async (tx) => {
+      await tx.unsafe("SET LOCAL ROLE nodaltra_api_runtime");
+      await tx.unsafe("SELECT 1 AS ready");
+    });
     return json({ status: "ready", dependencies: { database: "reachable" }, traceId });
   }
   if (request.method === "GET" && url.pathname === "/api/v1/me") return getMemberships(request, env);
