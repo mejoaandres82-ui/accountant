@@ -3,9 +3,14 @@ name: API typecheck and tests
 on:
   push:
     branches:
+      - main
       - feat/accounting-os-foundation-v1
+      - chore/launch-readiness-and-deploy
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   api:
@@ -15,8 +20,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/api/package.json
       - name: Install API dependencies
         working-directory: apps/api
         run: npm install --no-audit --no-fund
@@ -26,3 +29,8 @@ jobs:
       - name: Run API unit tests
         working-directory: apps/api
         run: npm test
+      - name: Validate production deployment scripts
+        working-directory: apps/api
+        run: |
+          node --check scripts/deploy-preflight.mjs
+          bash -n scripts/apply-migrations.sh
