@@ -51,7 +51,7 @@ Supported event types:
 | `agro.input_purchase` | `purchase` |
 | `agro.loss_recorded` | `inventory_loss` |
 | `agro.marketplace_settlement_issued` | `sale` |
-| `agro.marketplace_payment_confirmed` | `customer_receipt` |
+| `agro.marketplace_payment_confirmed` | `purchase` (buyer-side payment record; accountant reviews the correct liability/cash treatment) |
 
 Only the four whitelisted events are accepted in this first connector. Values must be positive, denominated in MXN, have a valid transaction date and contain no more than six decimal places. A missing amount is not converted to zero; Agro must not export an event without a verified amount.
 
