@@ -1,6 +1,6 @@
 import { HttpError } from "./errors";
 
-export const DOCUMENT_STATUSES = ["quarantined", "accepted", "rejected", "archived"] as const;
+export const DOCUMENT_STATUSES = ["quarantined", "pending_review", "needs_access", "accepted", "rejected", "archived"] as const;
 export const DOCUMENT_TYPES = ["unclassified", "invoice", "receipt", "bank_statement", "payroll_support", "contract", "other"] as const;
 
 export type DocumentStatus = typeof DOCUMENT_STATUSES[number];
