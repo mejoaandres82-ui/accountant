@@ -1,0 +1,247 @@
+-- NODALTRA Accounting OS — one-link client onboarding and request checklist.
+-- Invitations are one-time, short-lived capabilities. Only SHA-256 hashes are persisted.
+-- Client role is least-privilege and scoped to the legal entity/entities explicitly invited.
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS practice.client_access_invitations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id uuid NOT NULL REFERENCES tenancy.organizations(id),
+  legal_entity_id uuid NOT NULL,
+  email citext NOT NULL,
+  token_hash char(64) NOT NULL UNIQUE CHECK (token_hash ~ '^[a-f0-9]{64}$'),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','revoked')),
+  expires_at timestamptz NOT NULL,
+  created_by uuid NOT NULL REFERENCES identity.users(id),
+  accepted_by_user_id uuid REFERENCES identity.users(id),
+  accepted_at timestamptz,
+  revoked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT uq_client_access_invitations_org_id UNIQUE (organization_id,id),
+  CONSTRAINT fk_client_invitation_entity
+    FOREIGN KEY (organization_id,legal_entity_id)
+    REFERENCES tenancy.legal_entities(organization_id,id),
+  CONSTRAINT ck_client_invitation_expiry CHECK (expires_at > created_at),
+  CONSTRAINT ck_client_invitation_acceptance CHECK (
+    (status = 'accepted' AND accepted_at IS NOT NULL AND accepted_by_user_id IS NOT NULL)
+    OR (status <> 'accepted' AND accepted_at IS NULL AND accepted_by_user_id IS NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS ix_client_invites_org_status_expiry
+  ON practice.client_access_invitations(organization_id,status,expires_at DESC);
+CREATE INDEX IF NOT EXISTS ix_client_invites_email
+  ON practice.client_access_invitations(lower(email::text),created_at DESC);
+
+CREATE TABLE IF NOT EXISTS practice.client_request_tasks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id uuid NOT NULL REFERENCES tenancy.organizations(id),
+  invitation_id uuid NOT NULL,
+  legal_entity_id uuid NOT NULL,
+  task_key text NOT NULL,
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 180),
+  description text NOT NULL CHECK (length(description) BETWEEN 1 AND 1000),
+  document_type text NOT NULL CHECK (document_type IN (
+    'unclassified','invoice','receipt','bank_statement','payroll_support','contract','other'
+  )),
+  assigned_client_user_id uuid REFERENCES identity.users(id),
+  status text NOT NULL DEFAULT 'requested' CHECK (
+    status IN ('requested','submitted','accepted','needs_correction','waived')
+  ),
+  document_reference_id uuid,
+  due_at timestamptz,
+  submitted_at timestamptz,
+  reviewed_at timestamptz,
+  reviewed_by uuid REFERENCES identity.users(id),
+  response_note text CHECK (response_note IS NULL OR length(response_note) <= 1000),
+  created_by uuid NOT NULL REFERENCES identity.users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT uq_client_request_tasks_org_id UNIQUE (organization_id,id),
+  CONSTRAINT uq_client_request_task_template UNIQUE (organization_id,invitation_id,task_key),
+  CONSTRAINT fk_client_task_invitation
+    FOREIGN KEY (organization_id,invitation_id)
+    REFERENCES practice.client_access_invitations(organization_id,id),
+  CONSTRAINT fk_client_task_entity
+    FOREIGN KEY (organization_id,legal_entity_id)
+    REFERENCES tenancy.legal_entities(organization_id,id),
+  CONSTRAINT fk_client_task_document
+    FOREIGN KEY (organization_id,document_reference_id)
+    REFERENCES documents.external_references(organization_id,id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_client_tasks_assigned_status_due
+  ON practice.client_request_tasks(organization_id,assigned_client_user_id,status,due_at);
+CREATE INDEX IF NOT EXISTS ix_client_tasks_workbench
+  ON practice.client_request_tasks(organization_id,status,due_at,created_at DESC);
+
+ALTER TABLE practice.client_access_invitations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE practice.client_access_invitations FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_client_access_invitations ON practice.client_access_invitations;
+CREATE POLICY tenant_client_access_invitations
+  ON practice.client_access_invitations
+  USING (organization_id=platform.current_organization_id())
+  WITH CHECK (organization_id=platform.current_organization_id());
+-- Invitation redemption has no membership yet. This SELECT policy reveals at most
+-- the single row matching the unguessable SHA-256 token hash placed in transaction context.
+DROP POLICY IF EXISTS redeem_client_access_invitation ON practice.client_access_invitations;
+CREATE POLICY redeem_client_access_invitation
+  ON practice.client_access_invitations
+  FOR SELECT
+  USING (token_hash=current_setting('app.client_invitation_token_hash',true));
+
+ALTER TABLE practice.client_request_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE practice.client_request_tasks FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_client_request_tasks ON practice.client_request_tasks;
+CREATE POLICY tenant_client_request_tasks
+  ON practice.client_request_tasks
+  USING (organization_id=platform.current_organization_id())
+  WITH CHECK (organization_id=platform.current_organization_id());
+
+INSERT INTO security.role_permissions(role_key,permission_key,effect) VALUES
+  ('accountant','client.invite','allow'),
+  ('accountant','client.task.manage','allow'),
+  ('reviewer','client.task.manage','allow'),
+  ('client_portal','organization.read','allow'),
+  ('client_portal','legal_entity.read_own','allow'),
+  ('client_portal','document.create','allow'),
+  ('client_portal','document.read_own','allow'),
+  ('client_portal','client.task.read_own','allow'),
+  ('client_portal','intake.submit','allow')
+ON CONFLICT(role_key,permission_key) DO UPDATE SET effect=EXCLUDED.effect;
+
+GRANT USAGE ON SCHEMA practice TO nodaltra_api_runtime;
+GRANT SELECT,INSERT ON practice.client_access_invitations TO nodaltra_api_runtime;
+GRANT SELECT,INSERT,UPDATE ON practice.client_request_tasks TO nodaltra_api_runtime;
+
+CREATE OR REPLACE FUNCTION platform.accept_client_invitation(
+  p_token_hash text,
+  p_auth_subject text,
+  p_email text,
+  p_display_name text
+)
+RETURNS TABLE (
+  organization_id uuid,
+  legal_entity_id uuid,
+  user_id uuid,
+  organization_name text
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, identity, tenancy, practice, platform
+AS $$
+DECLARE
+  v_invite practice.client_access_invitations%ROWTYPE;
+  v_user_id uuid;
+  v_existing_subject text;
+  v_existing_status text;
+BEGIN
+  IF p_token_hash !~ '^[a-f0-9]{64}$'
+     OR NULLIF(trim(p_auth_subject),'') IS NULL
+     OR length(p_auth_subject)>255
+     OR NULLIF(trim(p_email),'') IS NULL
+     OR length(p_email)>320
+     OR NULLIF(trim(p_display_name),'') IS NULL
+     OR length(p_display_name)>160 THEN
+    RAISE EXCEPTION 'Invalid invitation redemption input' USING ERRCODE='22023';
+  END IF;
+
+  PERFORM set_config('app.client_invitation_token_hash',p_token_hash,true);
+  SELECT * INTO v_invite
+    FROM practice.client_access_invitations i
+   WHERE i.token_hash=p_token_hash
+   FOR UPDATE;
+
+  IF NOT FOUND
+     OR v_invite.status <> 'pending'
+     OR v_invite.expires_at <= now()
+     OR v_invite.revoked_at IS NOT NULL
+     OR lower(v_invite.email::text) <> lower(trim(p_email)) THEN
+    RAISE EXCEPTION 'Invitation is invalid, expired, revoked, already used, or belongs to another email'
+      USING ERRCODE='42501';
+  END IF;
+
+  PERFORM set_config('app.organization_id',v_invite.organization_id::text,true);
+
+  SELECT u.id,u.auth_subject,u.status
+    INTO v_user_id,v_existing_subject,v_existing_status
+    FROM identity.users u
+   WHERE lower(u.email::text)=lower(trim(p_email))
+   ORDER BY u.created_at
+   LIMIT 1
+   FOR UPDATE;
+
+  IF v_user_id IS NOT NULL THEN
+    IF v_existing_subject <> p_auth_subject AND v_existing_status='active' THEN
+      RAISE EXCEPTION 'Email is already bound to a different active identity'
+        USING ERRCODE='42501';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM identity.users u
+       WHERE u.auth_subject=p_auth_subject AND u.id<>v_user_id
+    ) THEN
+      RAISE EXCEPTION 'Identity subject is already bound to another user'
+        USING ERRCODE='23505';
+    END IF;
+    UPDATE identity.users
+       SET auth_subject=p_auth_subject,display_name=trim(p_display_name),status='active'
+     WHERE id=v_user_id;
+  ELSE
+    IF EXISTS (SELECT 1 FROM identity.users u WHERE u.auth_subject=p_auth_subject) THEN
+      RAISE EXCEPTION 'Identity subject is already bound to another user'
+        USING ERRCODE='23505';
+    END IF;
+    INSERT INTO identity.users(email,display_name,auth_subject,status)
+    VALUES (lower(trim(p_email))::citext,trim(p_display_name),p_auth_subject,'active')
+    RETURNING id INTO v_user_id;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM identity.memberships m
+     WHERE m.organization_id=v_invite.organization_id
+       AND m.user_id=v_user_id
+       AND m.status='active'
+       AND m.role_key<>'client_portal'
+  ) THEN
+    RAISE EXCEPTION 'An existing staff membership cannot be converted through a client invitation'
+      USING ERRCODE='42501';
+  END IF;
+
+  INSERT INTO identity.memberships(organization_id,user_id,role_key,scopes,status)
+  VALUES (
+    v_invite.organization_id,
+    v_user_id,
+    'client_portal',
+    jsonb_build_object('legalEntityIds',jsonb_build_array(v_invite.legal_entity_id::text)),
+    'active'
+  )
+  ON CONFLICT (organization_id,user_id,role_key)
+  DO UPDATE SET
+    status='active',
+    scopes=jsonb_set(
+      COALESCE(identity.memberships.scopes,'{}'::jsonb),
+      '{legalEntityIds}',
+      COALESCE(identity.memberships.scopes->'legalEntityIds','[]'::jsonb)
+        || jsonb_build_array(v_invite.legal_entity_id::text),
+      true
+    );
+
+  UPDATE practice.client_access_invitations
+     SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
+   WHERE id=v_invite.id AND organization_id=v_invite.organization_id AND status='pending';
+
+  UPDATE practice.client_request_tasks
+     SET assigned_client_user_id=v_user_id,updated_at=now()
+   WHERE invitation_id=v_invite.id AND organization_id=v_invite.organization_id
+     AND assigned_client_user_id IS NULL;
+
+  RETURN QUERY
+    SELECT v_invite.organization_id,v_invite.legal_entity_id,v_user_id,o.legal_name
+      FROM tenancy.organizations o
+     WHERE o.id=v_invite.organization_id AND o.status='active';
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION platform.accept_client_invitation(text,text,text,text) TO nodaltra_api_runtime;
+REVOKE ALL ON FUNCTION platform.accept_client_invitation(text,text,text,text) FROM PUBLIC;
+
+COMMIT;
