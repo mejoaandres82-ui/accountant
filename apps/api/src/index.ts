@@ -613,17 +613,17 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return acceptClientInvitation(request, env, traceId);
   }
 
-  const invitationMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/client-invitations$/);
+  const invitationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-invitations$/);
   if (request.method === "POST" && invitationMatch) {
     return createClientInvitation(request, env, invitationMatch[1]!, traceId);
   }
 
-  const tasksListMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/client-tasks$/);
+  const tasksListMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-tasks$/);
   if (request.method === "GET" && tasksListMatch) {
     return listClientTasks(request, env, tasksListMatch[1]!);
   }
 
-  const taskReviewMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/client-tasks\\/([^/]+)$/);
+  const taskReviewMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-tasks\/([^/]+)$/);
   if (request.method === "PATCH" && taskReviewMatch) {
     return reviewClientTask(request, env, taskReviewMatch[1]!, taskReviewMatch[2]!, traceId);
   }
