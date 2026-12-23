@@ -5,6 +5,14 @@ import { parseDocumentListQuery } from "./document-query";
 import { parseExternalDocumentReference } from "./external-document-reference";
 import type { Env } from "./types";
 
+function json(data: unknown, status = 200): Response {
+  return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+function allowedOrigins(env: Env): Set<string> {
+  return new Set((env.CORS_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
+}
+
 async function hashCanonicalValue(value: unknown): Promise<string> {
   const canonical = JSON.stringify(value);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
