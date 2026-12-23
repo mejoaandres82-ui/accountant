@@ -262,4 +262,29 @@ GRANT EXECUTE ON FUNCTION integrations.ingest_nodaltra_agro_event(
   text,uuid,text,text,timestamptz,text,text,date,text,numeric,jsonb,text,uuid
 ) TO nodaltra_api_runtime;
 
+
+CREATE OR REPLACE FUNCTION integrations.get_nodaltra_agro_connection(
+  p_token_hash text,
+  p_source_tenant_id uuid
+)
+RETURNS TABLE (
+  organization_id uuid,
+  legal_entity_id uuid,
+  source_tenant_id uuid
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog, integrations
+AS $
+  SELECT c.organization_id,c.legal_entity_id,c.source_tenant_id
+    FROM integrations.nodaltra_agro_connections c
+   WHERE c.token_hash=p_token_hash
+     AND c.source_tenant_id=p_source_tenant_id
+     AND c.status='active'
+$;
+
+ALTER FUNCTION integrations.get_nodaltra_agro_connection(text,uuid) OWNER TO nodaltra_schema_owner;
+REVOKE ALL ON FUNCTION integrations.get_nodaltra_agro_connection(text,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION integrations.get_nodaltra_agro_connection(text,uuid) TO nodaltra_api_runtime;
+
 COMMIT;
