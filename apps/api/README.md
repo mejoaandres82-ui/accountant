@@ -11,6 +11,12 @@ This is the first executable API slice on top of the v4 database model. It imple
 - POST /api/v1/orgs/:orgId/document-references — records a private HTTPS link to a customer-managed file (Google Drive, OneDrive, SharePoint, Dropbox or Box), with provider allowlist, entity/tenant checks, idempotency, audit and outbox.
 - POST /api/v1/orgs/:orgId/documents — returns 410 BINARY_UPLOAD_DISABLED. No file bytes are uploaded or stored until the company funds an approved storage service.
 
+- POST /api/v1/orgs/:orgId/integrations/nodaltra-agro — owner/admin creates or rotates one credential mapped to a specific Agro tenant and active legal entity; the raw token is returned once.
+- GET /api/v1/orgs/:orgId/integrations/nodaltra-agro — lists mapped connections without token material.
+- POST /api/v1/orgs/:orgId/integrations/nodaltra-agro/revoke — revokes one mapped Agro tenant connection.
+- POST /api/v1/integrations/nodaltra-agro/events — machine-to-machine event intake using the per-tenant bearer token; accepted events are idempotent and create captured economic events plus draft transactions only.
+
+
 - GET /api/v1/orgs/:orgId/documents — permission-aware document workbench listing with status/type/entity filters, contributor own-document restriction, and bounded keyset pagination.
 - GET /api/v1/orgs/:orgId/documents/:documentId — reads document metadata for an authorized organization member; contributors can read only their own uploads. Storage keys and object credentials are never returned.
 
@@ -48,7 +54,7 @@ After migrations, `scripts/bootstrap-runtime-role.sh` grants the separate least-
 
 - The organization UUID in the URL selects a requested scope; it does not authorize access. The database function `platform.establish_request_context` validates the OIDC subject, active user, active organization and active membership before setting transaction-local tenant context.
 - Authorization is checked server-side using `platform.has_permission`.
-- The API cannot create journal entries, approve/post journals, release payments or submit tax declarations.
+- The API cannot create journal entries, approve/post journals, release payments or submit tax declarations. NODALTRA Agro ingestion creates only captured economic events and draft transactions; it never generates journals or performs tax treatment.
 - The API does not fetch or proxy customer-managed URLs. It validates allowed HTTPS hosts only; the provider's own ACL controls file access.
 - Customer-managed links remain `pending_review`; Accountant OS does not fetch, scan, preview, copy or store the referenced file. The accountant must verify provider permissions and access outside the API.
 - Full external URLs are treated as sensitive: they are returned only from an authorized detail response, never included in list responses, audit metadata, outbox payloads or logs.
@@ -56,4 +62,4 @@ After migrations, `scripts/bootstrap-runtime-role.sh` grants the separate least-
 
 ## Not yet implemented
 
-No organization self-registration, file download/preview, file malware scanning/OCR, CFDI validation, SAT/bank/IMSS connectors, posting endpoints or tax calculation endpoints are claimed by this foundation slice. The source file remains in the customer's provider and is not inspected by Accountant OS. Passing CI is not production certification.
+No organization self-registration, file download/preview, file malware scanning/OCR, CFDI validation, SAT/bank/IMSS connectors, posting endpoints or tax calculation endpoints are claimed by this foundation slice. NODALTRA Agro ingestion is limited to four explicitly typed MXN event classes and remains pending professional review. The source file remains in the customer's provider and is not inspected by Accountant OS. Passing CI is not production certification.
