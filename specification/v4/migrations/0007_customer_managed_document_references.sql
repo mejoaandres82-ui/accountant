@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS documents.external_references (
   )),
   source_url text NOT NULL CHECK (
     length(source_url) BETWEEN 12 AND 2048
-    AND source_url ~ '^https://'
+    AND source_url ~* '^https://(drive[.]google[.]com|docs[.]google[.]com|onedrive[.]live[.]com|1drv[.]ms|([a-z0-9-]+[.])+sharepoint[.]com|dropbox[.]com|www[.]dropbox[.]com|app[.]box[.]com)(/|[?]|$)'
   ),
   display_name text NOT NULL CHECK (length(display_name) BETWEEN 1 AND 180),
   status text NOT NULL DEFAULT 'pending_review' CHECK (
