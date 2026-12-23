@@ -470,14 +470,16 @@ COMMIT;
       true
     );
 
-  UPDATE practice.client_access_invitations
-     SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
-   WHERE id=v_invite.id AND organization_id=v_invite.organization_id AND status='pending';
-
+  -- Assign tasks while the invitation is still pending; token-scoped RLS
+  -- permits only this exact redemption transaction to assign them.
   UPDATE practice.client_request_tasks
      SET assigned_client_user_id=v_user_id,updated_at=now()
    WHERE invitation_id=v_invite.id AND organization_id=v_invite.organization_id
      AND assigned_client_user_id IS NULL;
+
+  UPDATE practice.client_access_invitations
+     SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
+   WHERE id=v_invite.id AND organization_id=v_invite.organization_id AND status='pending';
 
   RETURN QUERY
     SELECT v_invite.organization_id,v_invite.legal_entity_id,v_user_id,o.legal_name
@@ -486,7 +488,7 @@ COMMIT;
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION platform.accept_client_invitation(text,text,text,text) TO nodaltra_api_runtime;
-REVOKE ALL ON FUNCTION platform.accept_client_invitation(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.accept_client_invitation(text,text,text,text,uuid) TO nodaltra_api_runtime;
+REVOKE ALL ON FUNCTION platform.accept_client_invitation(text,text,text,text,uuid) FROM PUBLIC;
 
 COMMIT;
