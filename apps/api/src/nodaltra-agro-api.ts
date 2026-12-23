@@ -1,5 +1,5 @@
 import { authenticate } from "./auth";
-import type { Sql } from "postgres";
+import type { TransactionSql } from "postgres";
 import { assertUuid, getDb } from "./db";
 import { HttpError } from "./errors";
 import { parseNodaltraAgroEvent, sha256Hex } from "./agro-integration";
@@ -25,11 +25,11 @@ async function withIntegrationManager<T>(
   request: Request,
   env: Env,
   organizationIdRaw: string,
-  callback: (tx: Sql, actor: Record<string, unknown>) => Promise<T>
+  callback: (tx: TransactionSql, actor: Record<string, unknown>) => Promise<T>
 ): Promise<T> {
   const auth = await authenticate(request, env);
   const organizationId = assertUuid(organizationIdRaw);
-  return getDb(env).begin(async tx => {
+  const result = await getDb(env).begin(async tx => {
     const context = await tx.unsafe(
       "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
       [organizationId, auth.subject]
@@ -40,8 +40,9 @@ async function withIntegrationManager<T>(
     if (permission[0]?.allowed !== true) {
       throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to manage integrations.");
     }
-    return callback(tx as Sql, actor);
+    return callback(tx, actor);
   });
+  return result as unknown as T;
 }
 
 export async function createNodaltraAgroConnection(
