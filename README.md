@@ -39,7 +39,7 @@ En PostgreSQL 17, consulta el workflow `.github/workflows/postgres-migrations.ym
 
 ## Despliegue controlado
 
-Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de producción es manual; necesita un PostgreSQL dedicado vacío, Hyperdrive dedicado, bucket R2 privado y un proveedor OIDC real. No reutilizar la base de otro Worker. CI verde no equivale a certificación contable ni autorización de producción.
+Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de producción es manual; necesita un PostgreSQL dedicado vacío, Hyperdrive dedicado y un proveedor OIDC real; el modo actual no usa R2. No reutilizar la base de otro Worker. CI verde no equivale a certificación contable ni autorización de producción.
 
 
 ## Estrategia de startup 2027–2028
