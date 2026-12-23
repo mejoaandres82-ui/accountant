@@ -60,6 +60,18 @@ paths:
       responses:
         "200": { description: Credential revoked }
         "404": { description: Connection not found }
+  /api/v1/integrations/nodaltra-agro/status:
+    get:
+      summary: Verify a one-time token is mapped to a specific Agro tenant
+      security: [{ agroTenantBearer: [] }]
+      parameters:
+        - name: sourceTenantId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Token is active and mapped to the requested Agro tenant and Accountant legal entity }
+        "401": { description: Token is invalid, revoked or mapped to a different Agro tenant }
   /api/v1/integrations/nodaltra-agro/events:
     post:
       summary: Ingest one structured financial event from an Agro tenant
