@@ -50,8 +50,9 @@ function showLoading(value: boolean): void {
   loading = value;
   const refresh = document.querySelector<HTMLButtonElement>("#refresh-documents");
   const submit = document.querySelector<HTMLButtonElement>("#upload-submit");
+  const fileInput = document.querySelector<HTMLInputElement>("#document-file");
   if (refresh) refresh.disabled = value;
-  if (submit) submit.disabled = value;
+  if (submit) submit.disabled = value || !fileInput?.files?.length;
 }
 
 function renderLogin(message?: string): void {
@@ -433,6 +434,7 @@ async function onUpload(event: SubmitEvent): Promise<void> {
     if (selected) selected.hidden = true;
     const submit = root!.querySelector<HTMLButtonElement>("#upload-submit");
     if (submit) submit.disabled = true;
+    showLoading(false);
     await loadDocuments(false);
   } catch (error) {
     setMessage(errorMessage(error), "error");
