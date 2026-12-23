@@ -1,0 +1,143 @@
+openapi: 3.1.0
+info:
+  title: NODALTRA Accounting OS — Customer-managed document reference extension
+  version: 1.0.0
+  description: |
+    Runtime extension for the no-object-storage release mode. The customer retains the source file in its own provider.
+    Accountant OS stores only a restricted URL and metadata. It never fetches, downloads, proxies, scans or stores file bytes.
+servers:
+  - url: https://api.example.invalid
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/orgs/{orgId}/document-references:
+    post:
+      operationId: registerCustomerManagedDocumentReference
+      summary: Register a private customer-managed document URL
+      description: |
+        Accepts only HTTPS references for Google Drive, OneDrive, SharePoint, Dropbox or Box. The API derives the provider
+        from the host, checks the authenticated tenant and optional legal entity, stores the reference and writes audit/outbox
+        records. The source URL is treated as sensitive and is not included in list, audit, outbox or analytics responses.
+        The server does not make an outbound request to the URL.
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerManagedDocumentReference'
+      responses:
+        '201':
+          description: Reference registered in pending_review; no file bytes were transferred.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerManagedDocumentReferenceResult'
+        '200':
+          description: Idempotent replay of an identical registration.
+        '400':
+          description: Invalid JSON, unsafe URL, unsupported provider or invalid metadata.
+        '403':
+          description: Active membership or document.create permission required.
+        '404':
+          description: Legal entity not found in the authorized organization.
+        '409':
+          description: Idempotency key reused with a different request.
+  /api/v1/orgs/{orgId}/documents:
+    get:
+      operationId: listDocumentWorkbenchItems
+      summary: List authorized document records and external references
+      description: |
+        Returns paginated metadata for legacy stored records and customer-managed references. Source URLs are intentionally
+        omitted from list responses. Uses document.read or document.read_own and tenant RLS.
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [quarantined, pending_review, needs_access, accepted, rejected, archived]
+        - name: documentType
+          in: query
+          schema:
+            type: string
+            enum: [unclassified, invoice, receipt, bank_statement, payroll_support, contract, other]
+        - name: legalEntityId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: before
+          in: query
+          description: Keyset cursor in ISO timestamp|UUID format.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A tenant-scoped page of document metadata.
+        '400':
+          description: Invalid filter or cursor.
+        '403':
+          description: Insufficient permission.
+  /api/v1/orgs/{orgId}/documents/{documentId}:
+    get:
+      operationId: getDocumentWorkbenchItem
+      summary: Read authorized document metadata and, for external references, its source URL
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Authorized document metadata; external source URL is returned only on detail.
+        '403':
+          description: Insufficient permission.
+        '404':
+          description: Record not found in the authorized scope.
+  /api/v1/orgs/{orgId}/documents:
+    post:
+      operationId: binaryDocumentUploadDisabled
+      deprecated: true
+      summary: Binary file upload is disabled in the no-storage release mode
+      responses:
+        '410':
+          description: BINARY_UPLOAD_DISABLED. Register a private customer-managed reference instead.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
