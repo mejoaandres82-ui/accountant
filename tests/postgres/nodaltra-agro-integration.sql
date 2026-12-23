@@ -29,6 +29,9 @@ BEGIN
   )
   VALUES (v_org,v_entity,v_source_tenant,repeat('a',64),'active');
 
+  PERFORM 1 FROM integrations.get_nodaltra_agro_connection(repeat('a',64),v_source_tenant);
+  IF NOT FOUND THEN RAISE EXCEPTION 'Fresh connection token did not verify against its mapped Agro tenant'; END IF;
+
   SELECT * INTO v_result
     FROM integrations.ingest_nodaltra_agro_event(
       repeat('a',64),v_source_tenant,v_event_id,'agro.marketplace_settlement_issued',
@@ -91,6 +94,10 @@ BEGIN
   UPDATE integrations.nodaltra_agro_connections
      SET status='revoked',token_hash=repeat('0',64)
    WHERE source_tenant_id=v_source_tenant;
+
+  IF EXISTS (SELECT 1 FROM integrations.get_nodaltra_agro_connection(repeat('a',64),v_source_tenant)) THEN
+    RAISE EXCEPTION 'Revoked credential must fail connection verification';
+  END IF;
 
   BEGIN
     PERFORM *
