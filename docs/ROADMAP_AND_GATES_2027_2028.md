@@ -16,8 +16,8 @@ Repositorio:
 Fundación ya integrada:
 - API OIDC/JWKS.
 - Contexto de organización, membresía y permisos.
-- Recepción documental a cuarentena privada.
-- Migraciones de trabajo 0001–0006.
+- Registro de referencias externas de documentos sin copiar ni almacenar los archivos.
+- Migraciones de trabajo 0001–0007, incluida la tabla de referencias gestionadas por el cliente.
 - M27 Continuous Update Intelligence.
 - M28 Day Zero / ciclo de negocio.
 - Pruebas de PostgreSQL 17 para migraciones, RLS, aislamiento de tenants y auditoría.
@@ -32,8 +32,7 @@ Esto acredita únicamente esos workflows y ese commit; no implica despliegue, ce
 
 ### Infraestructura
 
-- R2 no está habilitado en la cuenta de Cloudflare; la API reportó error 10042.
-- Falta bucket privado nodaltra-accounting-documents.
+- R2 se retira deliberadamente del alcance activo hasta que exista presupuesto. No se crea bucket ni se incurre en coste de almacenamiento.
 - Falta PostgreSQL dedicado y vacío para Accounting OS.
 - Falta Hyperdrive dedicado nodaltra-accounting-postgres.
 - Falta configuración real OIDC/JWKS.
@@ -75,45 +74,46 @@ Tareas:
 
 **Aceptación:** 106/106 artefactos verificados; validadores originales pasan; manifiestos coinciden; OpenAPI y catálogo conciliados; ninguna historia fuente descartada.
 
-### Gate 1 — staging seguro
+### Gate 1 — staging seguro sin almacenamiento de archivos
 
-**Objetivo:** tener un entorno aislado y repetible sin información real de clientes.
+**Objetivo:** tener un entorno aislado y repetible sin asumir un coste de almacenamiento documental.
 
 Tareas:
-1. Habilitar R2 y crear bucket privado.
-2. Crear PostgreSQL dedicado y Hyperdrive dedicado.
+1. Mantener R2 deshabilitado y ausente de Wrangler, preflight y despliegue.
+2. Crear PostgreSQL dedicado y Hyperdrive dedicado para identidad, tenant, referencias y auditoría.
 3. Configurar OIDC real, roles, issuer, audience y JWKS.
-4. Crear entorno production/staging separado y secretos fuera del repositorio.
+4. Crear entornos production/staging separados y guardar secretos fuera del repositorio.
 5. Desplegar primero a staging con datos sintéticos.
-6. Ejecutar migraciones desde cero y probar health/readiness.
+6. Ejecutar migraciones 0001–0007 desde cero y probar health/readiness.
 7. Validar CORS, rotación de secretos y permisos.
-8. Implementar escaneo antimalware y cuarentena con aceptación/rechazo.
-9. Ejecutar restore drill y verificar retención/borrado.
-10. Verificar logs, métricas, alertas y runbooks.
+8. Verificar que las referencias solo acepten HTTPS y proveedores permitidos; el servidor no debe descargar, proxyar ni procesar archivos.
+9. Revisar que los enlaces fuente estén restringidos a usuarios/grupos autorizados y definir revocación en el proveedor del cliente.
+10. Ejecutar restore drill de metadatos y verificar logs, métricas, alertas y runbooks.
 
-**Aceptación:** deploy staging reproducible; ninguna ruta de documento no escaneado a aceptación; pruebas negativas de permisos y tenant; restauración exitosa documentada; sin secretos en logs o Git.
+**Aceptación:** deploy staging reproducible; los bytes del documento nunca entran al sistema; referencias solo aparecen dentro del tenant y rol autorizados; URLs completas no aparecen en listados, logs, audit events ni outbox; restauración de metadatos exitosa documentada; sin secretos en logs o Git.
 
-### Gate 2 — Document Operations Desk
+### Gate 2 — Customer-managed Document Operations Desk
 
-**Objetivo:** entregar el primer flujo útil para despacho y empresa.
+**Objetivo:** entregar un circuito documental útil sin comprar almacenamiento propio.
 
 Alcance:
 - Onboarding de empresa y entidad legal.
-- Portal de carga guiada.
-- Estado y versión documental.
-- OCR/extracción propuesta con evidencia.
-- Checklist de faltantes.
-- Tareas, comentarios y responsable.
-- Workbench del contador para aceptar/rechazar/corregir.
-- Auditoría de las decisiones.
-- Exportación y reporte de expediente.
+- Registro de URL privada de origen, proveedor, entidad, tipo y nombre.
+- Estado `pending_review` y tareas de acceso/faltantes.
+- Filtros, paginación y detalle de metadatos.
+- Apertura de la fuente en el proveedor del cliente.
+- Revisión humana y registro de quién revisó qué referencia y cuándo.
+- Workbench del contador para solicitar corrección o marcar que necesita acceso.
+- Auditoría y reporte de expediente.
+
+**Fuera de alcance en esta fase:** carga binaria, descarga, preview, OCR, antivirus y extracción automática. Requieren una ruta de procesamiento autorizada y presupuesto.
 
 **Aceptación:**
-- Cada documento conserva hash, fuente, versión y tenant.
-- Cada campo extraído muestra evidencia y confianza.
-- Falsos duplicados y formatos no admitidos se detectan sin perder el original.
-- El contador puede corregir y dejar historial.
-- No hay acceso cruzado entre tenants.
+- Cada referencia conserva URL privada, proveedor, nombre, tipo, entidad, autor, fecha, tenant e idempotency hash.
+- Las URL completas no aparecen en listados, logs, audit events ni outbox; solo el detalle autorizado devuelve el enlace.
+- Se bloquean esquemas no HTTPS, dominios no permitidos y URLs con credenciales.
+- La persona revisora confirma el acceso en el proveedor del cliente; NODALTRA no certifica contenido o disponibilidad.
+- No hay acceso cruzado entre tenants y los permisos `document.read` / `document.read_own` se aplican.
 - El flujo completo pasa pruebas E2E.
 - Un despacho piloto confirma utilidad y paga por el alcance.
 
@@ -198,7 +198,7 @@ Vender a un despacho que experimente dolor documental. No vender un ERP completo
 - Tasa de correcciones/retrabajo.
 - Presupuesto y proceso de compra.
 
-No recopilar RFC, e.firma, CSD, cuentas bancarias, declaraciones, XML reales o credenciales de terceros durante la prospección.
+No recopilar RFC, e.firma, CSD, cuentas bancarias, declaraciones, XML reales, URLs con tokens de acceso o credenciales de terceros durante la prospección.
 
 ### Criterios de aceptación del piloto
 
@@ -250,11 +250,12 @@ Una persona puede ocupar más de un rol durante el inicio, pero no debe aprobar 
 - [ ] Validadores originales pasan.
 - [ ] OpenAPI y catálogo reconciliados.
 - [ ] PostgreSQL dedicado y Hyperdrive dedicado.
-- [ ] R2 habilitado, privado y antimalware.
+- [ ] R2 permanece deshabilitado y ausente de Wrangler/preflight; no hay gasto de almacenamiento en el alcance actual.
+- [ ] Referencias HTTPS privadas, control de acceso en el proveedor del cliente y no-descarga verificados.
 - [ ] OIDC real, permisos, CORS y secrets.
 - [ ] Pruebas tenant-isolation y seguridad.
 - [ ] Backup/restore probado.
-- [ ] Portal y E2E completos para el alcance liberado.
+- [ ] Portal y E2E completos para el alcance de referencias externas.
 - [ ] Accounting golden tests revisados.
 - [ ] Revisión contable y fiscal del flujo.
 - [ ] Monitoreo, incident response y runbooks.

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_production:
-        description: "Confirm that this deploy targets the dedicated accounting production database and private R2 bucket."
+        description: "Confirm that this deploy targets the dedicated accounting production database. The current release does not provision or use object storage."
         required: true
         type: boolean
         default: false

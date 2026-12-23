@@ -20,6 +20,7 @@ BEGIN
 
   IF to_regclass('accounting.journal_entries') IS NULL THEN RAISE EXCEPTION 'Missing general ledger'; END IF;
   IF to_regclass('documents.documents') IS NULL THEN RAISE EXCEPTION 'Missing document intake'; END IF;
+  IF to_regclass('documents.external_references') IS NULL THEN RAISE EXCEPTION 'Missing customer-managed document references'; END IF;
   IF to_regclass('platform_update.source_registry') IS NULL THEN RAISE EXCEPTION 'Missing M27 source registry'; END IF;
   IF to_regclass('onboarding.opening_balance_batches') IS NULL THEN RAISE EXCEPTION 'Missing Day Zero opening balances'; END IF;
   IF to_regclass('onboarding.onboarding_requirements') IS NULL THEN RAISE EXCEPTION 'Missing Day Zero requirements'; END IF;

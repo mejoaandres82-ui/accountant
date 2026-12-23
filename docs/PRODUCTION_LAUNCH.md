@@ -1,81 +1,109 @@
-# Production launch readiness — NODALTRA Accounting API
+# Production launch readiness — NODALTRA Accounting OS
 
 **Repository:** `mejoaandres82-ui/accountant`  
-**Deployment unit:** `apps/api` → Cloudflare Worker `nodaltra-accounting-api`  
-**Current release class:** controlled technical foundation; not an operational accounting product.
+**API:** `apps/api` → Cloudflare Worker `nodaltra-accounting-api`  
+**Portal:** `apps/portal` → static HTTPS hosting  
+**Current release class:** no-object-storage customer-managed document references; not a complete accounting product.
 
-## What is implemented in GitHub
+## 1. Active storage decision
 
-- OIDC/JWKS authentication and server-side tenant membership/permission checks.
-- PostgreSQL migrations M27, M28 and security/runtime foundation.
-- Private R2 document intake with size/type/signature checks, SHA-256, idempotency, quarantine, audit and outbox records.
+**Cloudflare R2 is intentionally outside the active scope and is not a launch prerequisite.** The company will not provision a bucket, bind R2, or incur object-storage charges until revenue or a dedicated budget justifies it.
+
+The current document workflow:
+- Customer keeps the original file in its own Google Drive, OneDrive, SharePoint, Dropbox or Box.
+- Accountant OS stores a tenant-scoped reference URL and metadata only.
+- The API never fetches, downloads, proxies, scans, previews or copies the original file.
+- The accountant opens the external provider and confirms that access is restricted to authorized people.
+- Reference status begins as `pending_review`.
+- The old binary upload endpoint responds with `410 BINARY_UPLOAD_DISABLED`.
+
+A customer-managed link can itself grant access. Do not use public “anyone with the link” sharing. Share with named users or a controlled group, use least privilege, and treat the stored URL as sensitive. Access revocation must be done in the customer's file provider.
+
+This mode avoids a separate object-storage bill. It does **not** remove the need for a database for tenants, permissions, references and audit.
+
+## 2. What is implemented
+
+- OIDC/JWKS authentication and server-side organization membership/permission checks.
+- PostgreSQL migrations M27, M28, security foundation and migration 0007 for customer-managed references.
+- Reference registration with HTTPS/provider allowlist, tenant validation, legal-entity check, idempotency, audit and outbox.
+- Permission-aware document workbench listing and detail, including external references.
+- Tenant RLS for external reference records.
 - PostgreSQL 17 migration, schema, RLS, tenant-isolation, permission and append-only audit tests.
-- API TypeScript and document validation tests.
-- Manual Cloudflare deployment pipeline with resource, database and OIDC preflight.
+- API TypeScript/unit tests and portal TypeScript/build workflow.
+- Portal with OIDC/PKCE, organization/entity selection, reference registration, filters, pagination and detail drawer.
+- Manual Cloudflare Worker deployment with dedicated Hyperdrive/database and OIDC/CORS preflight; no R2 check or binding.
 
-The API currently exposes health, membership discovery, legal-entity listing, quarantined document intake, permission-aware document listing and document metadata detail. The `apps/portal` web workbench is implemented and CI-verified for OIDC/PKCE configuration, membership selection, document listing/detail and quarantine upload. It is not yet deployed or connected to a production identity provider.
+The API does not implement all 28 accounting modules, journal posting, tax calculation/submission, payroll or bank integrations.
 
-## Production deployment safety gate
-
-The workflow `.github/workflows/deploy-accounting-api.yml` is **manual only** and requires the `confirm_production=true` input. It runs against the GitHub Environment named `production`. The environment must hold these values:
+## 3. Deployment requirements (still required)
 
 ### GitHub Environment secrets
 
 | Secret | Purpose |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | Scoped Cloudflare API token for Worker deployment and reading Hyperdrive/R2 configuration |
+| `CLOUDFLARE_API_TOKEN` | Scoped token for Worker deployment and Hyperdrive reads |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account identifier |
-| `ACCOUNTING_DATABASE_URL` | Direct TLS PostgreSQL migration connection to the same dedicated database configured by Hyperdrive |
+| `ACCOUNTING_DATABASE_URL` | Direct TLS Postgres URL for checksummed migrations |
 
-Never commit these values, put them in `wrangler.toml`, or paste them into issue comments.
+Never commit these values or paste them into GitHub issues.
 
 ### GitHub Environment variables
 
 | Variable | Required value |
 |---|---|
-| `ACCOUNTING_HYPERDRIVE_ID` | ID of a dedicated Hyperdrive configuration named `nodaltra-accounting-postgres` |
-| `OIDC_ISSUER` | HTTPS issuer URL of the production identity provider |
-| `OIDC_AUDIENCE` | Exact audience expected by the Worker |
-| `OIDC_JWKS_URL` | HTTPS JWKS endpoint for that issuer |
-| `CORS_ORIGINS` | Comma-separated exact HTTPS frontend origins (including the production portal host); wildcard is rejected |
-| `WORKER_BASE_URL` | HTTPS base URL of the deployed `nodaltra-accounting-api` Worker |
+| `ACCOUNTING_HYPERDRIVE_ID` | ID of dedicated Hyperdrive named `nodaltra-accounting-postgres` |
+| `OIDC_ISSUER` | Real HTTPS identity-provider issuer |
+| `OIDC_AUDIENCE` | Exact access-token audience |
+| `OIDC_JWKS_URL` | HTTPS JWKS endpoint |
+| `CORS_ORIGINS` | Exact HTTPS portal origins; wildcard rejected |
+| `WORKER_BASE_URL` | Exact HTTPS API Worker origin |
 
-The preflight verifies the Hyperdrive configuration name, origin host and database against `ACCOUNTING_DATABASE_URL`; it refuses to reuse the existing shared `nodaltra-postgres` Hyperdrive. It also verifies the private R2 bucket exists and refuses to proceed if R2 is not enabled or the bucket is missing.
+### Required infrastructure
 
-## Required Cloudflare resource state
+1. Provision a separate PostgreSQL database for Accounting OS. Do not reuse another product's database or the shared `nodaltra-postgres` configuration.
+2. Create dedicated Hyperdrive named `nodaltra-accounting-postgres` with TLS enabled.
+3. Verify the direct migration URL resolves to the same database as Hyperdrive.
+4. Configure a real OIDC provider and register the portal as a public SPA client using Authorization Code + PKCE.
+5. Deploy the portal static build to an HTTPS origin and add that exact origin to API CORS.
+6. Configure the GitHub Environment `production` and protected secrets/variables.
+7. Provision the first organization, entity, user subject and active membership through a controlled administrative procedure; self-service provisioning is not yet implemented.
 
-1. Enable R2 for the account in the Cloudflare Dashboard. The current API response is error 10042 (“Please enable R2 through the Cloudflare Dashboard”); this is an account-level prerequisite, not something the repository can bypass.
-2. Create the private bucket `nodaltra-accounting-documents`. Do not enable public bucket access or an `r2.dev` public domain.
-3. Provision a **separate, empty PostgreSQL database** for accounting. Do not reuse `nodaltra-postgres` or another application's Supabase database.
-4. Create Hyperdrive named `nodaltra-accounting-postgres` pointing at that dedicated database, with TLS enabled. Store only its opaque ID in the GitHub Environment variable. The direct migration URL must resolve to the same origin host and database; the preflight verifies that match.
-5. Configure the production identity provider and register the portal as an OIDC public SPA client using Authorization Code + PKCE. Register the exact portal callback and logout URIs. The values must be the real production issuer/audience/JWKS and real frontend origin—not example placeholders.
-6. Provision the first organization, legal entity, identity subject and active membership using a controlled administrative procedure. Self-service organization creation is not implemented.
-7. Build `apps/portal` with its public `VITE_*` values and deploy the `dist/` output to the approved static host; set the exact deployed origin in `CORS_ORIGINS`.
-8. Create the GitHub Environment `production`; enable required reviewers / deployment protection if the owner wants an approval gate. Add the secrets and variables in the tables above.
+**No R2 bucket, R2 binding, R2 token permission or R2 spend is needed for this release mode.**
 
-## What the workflow does
+## 4. What the deployment workflow does
 
-1. Validates the Cloudflare account token and dedicated Hyperdrive.
-2. Confirms the migration URL points to the same dedicated Postgres origin/database, uses TLS, and has an empty schema on first bootstrap.
-3. Checks that the private R2 bucket exists.
-4. Renders the Wrangler configuration from environment variables without printing secret values.
-5. Runs API typecheck and unit tests, then Wrangler dry-run.
-6. Applies migrations in order with a ledger and SHA-256 checksum protection. It refuses to bootstrap a non-empty untracked database or modify the checksum of an already applied migration.
+1. Validates Cloudflare access and the dedicated Hyperdrive configuration.
+2. Confirms the migration URL matches the Hyperdrive origin/database and requires TLS.
+3. Validates OIDC issuer/JWKS and exact HTTPS CORS origins.
+4. Renders the Wrangler configuration without printing secrets.
+5. Runs API typecheck and tests, then Wrangler dry-run.
+6. Applies ordered migrations to a new dedicated empty database with SHA-256 migration checksums.
 7. Deploys the Worker and checks `/health/live` and `/health/ready`.
 
-The migration step is intended for a newly provisioned, dedicated, empty database. Backups and restore procedures are still required before any real customer data is accepted.
+The migration step refuses to bootstrap a non-empty, untracked database or modify checksums of already-applied migrations.
 
-## Hard launch gates that remain open
+## 5. File reference security boundaries
 
-- [ ] Import and verify all 80 original v4 and 26 original Trust ZIP contents in GitHub (the working migrations in this branch are not a substitute for the full original source archive).
-- [ ] Reconcile the complete original 98-path / 105-operation OpenAPI contract with the currently consolidated contract.
-- [ ] Implement and review all business modules, including journal workflows, close, tax, payroll, bank/CFDI and integrations.
-- [ ] Complete organization/user provisioning, invitation and tenant administration; the portal currently requires an existing active membership.
-- [ ] Deploy the portal static bundle to a controlled HTTPS host and verify real OIDC login and API CORS end to end.
-- [ ] Integrate malware scanning and a reviewed accept/reject workflow. The portal can upload/list/read metadata, but current uploads remain quarantined and there is no download/preview route.
-- [ ] Add accounting golden tests (balanced entries, period close, reversals, duplicate invoices, rounding, tax rules, reconciliation) and an accountant-reviewed test corpus.
-- [ ] Add API contract/integration/E2E tests, backup/restore drill, security review/penetration testing, monitoring and incident runbooks.
-- [ ] Verify actual OIDC claims, role provisioning, secret rotation and production CORS from a real staging environment.
-- [ ] Complete a controlled staging deployment before production.
+- Supported hosts are limited to Google Drive, OneDrive, SharePoint, Dropbox and Box.
+- Only HTTPS URLs are accepted; credentials embedded in the URL, custom ports and fragments are rejected.
+- The API does not make outbound HTTP requests to the link. This avoids SSRF and avoids copying data from the customer's provider.
+- Full source URLs are returned only from the authorized detail endpoint, not the list response, audit events, outbox or analytics.
+- Links may contain provider-issued share tokens. Treat them as sensitive credentials.
+- The customer must restrict access to named users/groups. Accountant OS does not verify provider ACLs or guarantee the file remains available.
+- The external file is not malware-scanned or content-validated by Accountant OS.
 
-**Release rule:** a green CI run proves the foundation slice and the tested migration path only. It does not certify tax correctness, full accounting workflows, regulatory compliance or production readiness. Do not onboard customers or accept operational accounting records until the open launch gates are closed.
+## 6. Hard launch gates that remain open
+
+- [ ] Import and verify the original 80 v4 + 26 Trust & Integrity files in GitHub; source ZIP hashes already validated locally, not yet committed/verified from a clean checkout.
+- [ ] Reconcile the original 98-path / 105-operation OpenAPI contract and canonical module/task/control catalogs.
+- [ ] Provision dedicated PostgreSQL and Hyperdrive.
+- [ ] Configure real OIDC claims, token audience, membership provisioning and secret rotation.
+- [ ] Deploy API and portal to controlled staging; run login → organization → legal entity → reference registration → list → detail.
+- [ ] Validate cross-tenant and role-negative tests, including that external URLs never appear in list/audit/outbox payloads.
+- [ ] Complete backup/restore drill, security review, incident runbooks and monitoring.
+- [ ] Review privacy notices, processor/third-party data flow, link retention and deletion with counsel.
+- [ ] Complete accounting golden tests and professional accounting review before offering accounting/tax automation.
+
+Future R2 or another object-storage provider is a separate business decision requiring an approved budget, a documented storage adapter, malware scanning, retention/deletion policy and a new release gate. It is not part of the current product path.
+
+**Release rule:** a green CI run validates the tested code paths only. It does not certify accounting correctness, tax compliance, security posture or production readiness.

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nodaltra.example/schemas/customer-managed-document-reference.v1.json",
+  "title": "Customer-managed document reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sourceUrl", "displayName"],
+  "properties": {
+    "sourceUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://",
+      "maxLength": 2048,
+      "description": "Private customer-managed file URL. The API validates the host and never fetches the resource."
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "legalEntityId": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "documentType": {
+      "type": "string",
+      "enum": ["unclassified", "invoice", "receipt", "bank_statement", "payroll_support", "contract", "other"],
+      "default": "unclassified"
+    }
+  }
+}

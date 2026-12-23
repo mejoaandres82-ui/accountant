@@ -1,117 +1,129 @@
-# Portal connection and release runbook
+# Portal connection and release runbook — no object storage
 
 **Portal:** `apps/portal`  
 **API:** `apps/api` → Cloudflare Worker `nodaltra-accounting-api`  
-**State:** portal code and production build are merged to `main`; identity, API, database and hosting resources still need environment provisioning.
+**Document mode:** customer-managed file references. Accountant OS does not store file bytes.
 
 ## 1. Current portal capability
 
 Implemented and CI-verified:
-- OIDC public-client login using Authorization Code + PKCE.
+- OIDC Authorization Code + PKCE using a public SPA client.
 - Organization and legal-entity discovery for existing memberships.
-- Document list with status, type and entity filters.
-- Keyset pagination and metadata detail drawer.
-- PDF/XML/JPEG/PNG upload up to 10 MiB to the existing API's private quarantine bucket.
-- Explicit quarantine status and no automatic acceptance or accounting posting.
+- Document/reference list with status, type and entity filters.
+- Keyset pagination and authorized metadata detail.
+- Register private HTTPS references from Google Drive, OneDrive, SharePoint, Dropbox or Box.
+- The API records reference URL and metadata only; it never fetches or stores file bytes.
+- References start in `pending_review`.
 
 Not implemented:
-- Self-service workspace, organization or legal-entity creation.
-- Malware scan worker and acceptance/rejection review actions.
-- Document download/preview.
-- Journal posting, fiscal calculation/submission, payroll, bank movements or payments.
-- Production hosting and live identity-provider connection.
+- Self-service workspace, organization, user or legal-entity creation.
+- Reading, downloading, previewing, scanning or OCR of external files.
+- Automatic provider permission checks or file-availability checks.
+- Journal posting, tax calculation/submission, payroll, bank movements or payments.
+- Production hosting or a live identity-provider connection.
 
-## 2. Local portal build
+## 2. Storage policy
 
-Use Node.js 22.12+ (the GitHub Actions runner currently uses Node 22.24).
+**R2 is not used, provisioned or required.** Binary uploads are disabled. The portal's old `POST /documents` upload request returns `410 BINARY_UPLOAD_DISABLED`.
+
+The customer must keep each original file in its own approved provider. Accountant OS records a link plus display name, document type and legal entity. The accountant opens the source provider in a new tab and completes their review there.
+
+This is a workflow reference, not a file vault:
+- No file bytes are sent to the Worker.
+- No file bytes are persisted in Accountant OS.
+- No malware scan or content validation is performed by Accountant OS.
+- A stored link may itself grant access. Treat it as sensitive.
+- Use links restricted to named users/groups; do not use public “anyone with link” URLs.
+- Revoking access or deleting the original is done in the customer's provider. The accountant must re-check access before relying on a file.
+
+The API only accepts HTTPS links for Google Drive, OneDrive, SharePoint, Dropbox and Box. It does not make outbound requests to those hosts.
+
+## 3. Local portal build
+
+Use Node.js 22.12+ (CI currently uses Node 22.24).
 
 ```powershell
 cd apps/portal
 Copy-Item .env.example .env.local
-# Edit .env.local using the values from the configured OIDC provider and API.
+# Edit .env.local with the public API origin and OIDC SPA settings.
 npm install
 npm run typecheck
 npm run build
 npm run dev
 ```
 
-Vite outputs static assets into `apps/portal/dist`. Do not commit `.env.local`, access tokens, client secrets, private keys or customer data.
+Vite outputs static assets to `apps/portal/dist`. Never commit `.env.local`, access tokens, client secrets, private keys, customer files or share links.
 
-## 3. OIDC application registration
+## 4. OIDC application registration
 
-Create an OIDC **public SPA client** in the chosen identity provider:
+Create an OIDC **public SPA client**:
 
-- Grant / flow: Authorization Code.
+- Flow: Authorization Code.
 - PKCE: required, S256.
-- Client secret: none; never place a secret in Vite variables or browser code.
+- Client secret: none. Never place a secret in the browser.
 - Redirect URI: exactly `https://<portal-host>/auth/callback`.
-- Local redirect URI for development: `http://localhost:5173/auth/callback`.
 - Post-logout URI: exactly `https://<portal-host>/`.
+- Local redirect URI: `http://localhost:5173/auth/callback`.
 - Local post-logout URI: `http://localhost:5173`.
-- Scopes: `openid profile email` plus only scopes the provider actually supports.
-- Audience: access token must have an `aud` accepted by Worker `OIDC_AUDIENCE`.
-- Issuer: access-token `iss` must match Worker `OIDC_ISSUER`.
-- JWKS: Worker `OIDC_JWKS_URL` must expose the signing keys for that issuer.
+- Scopes: `openid profile email` plus only supported scopes.
+- Access-token audience must match Worker `OIDC_AUDIENCE`.
+- Token issuer must match Worker `OIDC_ISSUER`.
+- Worker `OIDC_JWKS_URL` must serve signing keys for that issuer.
 
-If the provider needs an `audience` or `resource` authorization parameter, set `VITE_OIDC_AUDIENCE` or `VITE_OIDC_RESOURCE`. Do not guess those values; use the provider's documented configuration.
+The portal sends the access token to the API as a Bearer token. Worker maps `sub` to an active `identity.users.auth_subject`, then checks membership and permissions in PostgreSQL.
 
-The portal sends the access token to the API as a Bearer token. The Worker maps the token `sub` claim to an active `identity.users.auth_subject`, then checks active membership and permissions in PostgreSQL. An authenticated identity with no active membership cannot access organization data.
-
-## 4. Portal environment variables
-
-Copy `apps/portal/.env.example` to `.env.local` for local work, or configure equivalent build-time variables in the static-hosting environment:
+## 5. Portal environment variables
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `VITE_API_BASE_URL` | Yes | HTTPS origin of the deployed Worker, no trailing slash |
+| `VITE_API_BASE_URL` | Yes | HTTPS origin of the deployed Worker, without trailing slash |
 | `VITE_OIDC_AUTHORITY` | Yes | OIDC issuer / authority |
 | `VITE_OIDC_CLIENT_ID` | Yes | Public SPA client ID |
 | `VITE_OIDC_SCOPE` | No | Defaults to `openid profile email` |
 | `VITE_OIDC_AUDIENCE` | Provider-specific | Optional audience request parameter |
 | `VITE_OIDC_RESOURCE` | Provider-specific | Optional resource request parameter |
-| `VITE_OIDC_REDIRECT_URI` | Recommended | Exact registered callback URI |
-| `VITE_OIDC_POST_LOGOUT_REDIRECT_URI` | Recommended | Exact registered logout URI |
+| `VITE_OIDC_REDIRECT_URI` | Recommended | Exact registered callback |
+| `VITE_OIDC_POST_LOGOUT_REDIRECT_URI` | Recommended | Exact logout URI |
 
-Vite exposes `VITE_*` values in browser bundles. They must be non-secret public configuration only.
+Vite exposes `VITE_*` values in browser bundles. Use public configuration only.
 
-## 5. API / Cloudflare configuration
+## 6. API / Cloudflare configuration without R2
 
-Set the exact portal origin in the Worker `CORS_ORIGINS` configuration. Do not use `*`. For local development, allow only `http://localhost:5173` in a separate development Worker configuration.
+The Worker requires the dedicated PostgreSQL Hyperdrive and real OIDC configuration. It does not require:
+- R2 enabled;
+- an R2 bucket;
+- an R2 binding;
+- R2 API token permissions;
+- file storage spend.
 
-The existing production deploy workflow still requires:
-- Cloudflare API token and account ID as GitHub Environment secrets.
-- Dedicated empty PostgreSQL database and dedicated Hyperdrive.
-- R2 enabled and private bucket `nodaltra-accounting-documents`.
-- Worker OIDC issuer, audience and JWKS.
-- Exact HTTPS `CORS_ORIGINS` and `WORKER_BASE_URL`.
-- Protected GitHub Environment named `production`.
+Set only the exact portal HTTPS origin in `CORS_ORIGINS`; wildcard is rejected. For local development, use a separate development Worker configuration and allow only `http://localhost:5173`.
 
-The portal must not be deployed to a public hostname until the API is deployed to a controlled environment and CORS/issuer/audience values match.
+Production still requires a dedicated PostgreSQL database and Hyperdrive for multi-tenant records, references, permissions and audit. Removing R2 does not eliminate the database requirement.
 
-## 6. First user and organization provisioning
+## 7. First user and organization provisioning
 
-The API exposes membership discovery, legal-entity discovery and document intake/metadata routes. It does not yet expose public organization creation, invitation or membership provisioning.
+The API exposes membership discovery, entity discovery, reference registration and document metadata routes. It does not expose public organization creation, invitation or membership provisioning.
 
-Before the first login:
-1. Provision the organization and legal entity through an approved administrative database procedure or controlled migration.
+Before login:
+1. Provision the organization and legal entity through a controlled administrative procedure.
 2. Provision the OIDC subject in `identity.users.auth_subject`.
 3. Create an active membership with least-privilege role/scopes.
-4. Verify tenant isolation and role permission tests.
-5. Only then share the portal URL with that user.
+4. Verify tenant isolation and role permissions.
+5. Only then share the portal URL.
 
-Do not use direct SQL from the browser. Do not expose database credentials to a customer or to the SPA. Add a privileged server-side provisioning flow before offering self-service onboarding.
+Do not use direct SQL from the browser or expose database credentials to customers.
 
-## 7. Release gates before real customer data
+## 8. Release gates before real customer data
 
-- [ ] OIDC issuer, audience, JWKS and SPA redirect URIs verified against real tokens.
-- [ ] Organization, legal entity, user and membership provisioning tested.
+- [ ] Real OIDC issuer, audience, JWKS, callback and logout URI verified.
+- [ ] Organization, entity, user and membership provisioning tested.
 - [ ] Dedicated PostgreSQL/Hyperdrive provisioned and restore drill completed.
-- [ ] R2 enabled, private bucket created and malware scanning integrated.
-- [ ] Exact portal origin added to API CORS; hostile origins rejected.
-- [ ] End-to-end test: login → organization → legal entity → upload → list → detail.
+- [ ] Exact portal origin added to CORS; hostile origins rejected.
+- [ ] End-to-end test: login → organization → entity → register reference → list → detail.
 - [ ] Negative tests for cross-tenant access, role denial, expired token and missing membership.
-- [ ] Document acceptance/rejection process reviewed and audited.
-- [ ] Contract, privacy notice, retention and deletion rules reviewed.
+- [ ] Provider links restricted to named users/groups and reviewed for public-sharing exposure.
+- [ ] External URLs excluded from list responses, logs, audit events and outbox payloads.
+- [ ] Contracts, privacy notice, link retention and deletion responsibilities reviewed.
 - [ ] Staging and incident runbooks approved before production.
 
-**Release status:** source and CI build are ready; external resource provisioning and production validation are not complete.
+**Release status:** portal source and CI build are integrated; production identity, database, hosting and first-customer validation remain open.

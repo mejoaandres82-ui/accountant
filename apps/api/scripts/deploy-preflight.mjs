@@ -2,8 +2,8 @@
 /**
  * Read-only production preflight for NODALTRA Accounting API.
  *
- * Checks an explicitly dedicated Hyperdrive and private R2 bucket, verifies
- * that the direct migration URL points to the same Postgres origin, validates
+ * Checks an explicitly dedicated Hyperdrive, verifies that the direct
+ * migration URL points to the same Postgres origin, validates
  * OIDC/CORS settings, and renders wrangler.toml locally. It never creates
  * Cloudflare resources or prints credentials.
  */
@@ -30,11 +30,7 @@ async function cloudflareGet(accountId, token, resourcePath, label) {
   let body;
   try { body = await response.json(); } catch { throw new Error(`${label} returned a non-JSON response (HTTP ${response.status})`); }
   if (!response.ok || body.success !== true) {
-    const code = body.errors?.[0]?.code;
-    if (label === "R2 bucket" && code === 10042) {
-      throw new Error("R2 is not enabled for this Cloudflare account. Enable R2 in the Cloudflare Dashboard, create the private bucket nodaltra-accounting-documents, then rerun this preflight.");
-    }
-    const message = body.errors?.[0]?.message ?? `HTTP ${response.status}`;
+      const message = body.errors?.[0]?.message ?? `HTTP ${response.status}`;
     throw new Error(`${label} preflight failed: ${message}`);
   }
   return body.result;
@@ -109,13 +105,6 @@ async function main() {
     throw new Error("ACCOUNTING_DATABASE_URL database name does not match the dedicated Hyperdrive origin.");
   }
 
-  const bucket = await cloudflareGet(
-    accountId, token, "r2/buckets/nodaltra-accounting-documents", "R2 bucket"
-  );
-  if (bucket.name !== "nodaltra-accounting-documents") {
-    throw new Error("The private R2 bucket name does not match the Worker binding.");
-  }
-
   const configPath = path.resolve("wrangler.toml");
   let config = fs.readFileSync(configPath, "utf8");
   const replacements = new Map([
@@ -135,7 +124,6 @@ async function main() {
 
   console.log("PRODUCTION_PREFLIGHT=PASS");
   console.log("Dedicated Hyperdrive origin/database match: verified (credentials not displayed).");
-  console.log("Private R2 bucket: verified.");
   console.log("OIDC issuer/JWKS and exact HTTPS CORS origins: validated.");
   console.log("wrangler.toml rendered for this deployment only.");
 }

@@ -6,16 +6,16 @@
 
 - API Cloudflare Worker con autenticación OIDC/JWKS, contexto de organización y autorización basada en membresía/permisos.
 - Descubrimiento de membresías y entidades legales.
-- API de documentos: carga en cuarentena, listado filtrado y consulta de metadatos con permisos `document.read` / `document.read_own`.
-- Portal web en `apps/portal`: login OIDC/PKCE configurable, selector de organización/entidad, workbench documental, detalle y carga a cuarentena.
-- Migraciones PostgreSQL 0001–0006, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
+- API de documentos: referencias HTTPS privadas al almacenamiento del cliente, listado filtrado y consulta de metadatos con permisos `document.read` / `document.read_own`.
+- Portal web en `apps/portal`: login OIDC/PKCE configurable, selector de organización/entidad, workbench documental, detalle y registro de referencias externas sin transferir archivos.
+- Migraciones PostgreSQL 0001–0007, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
 - Pruebas PostgreSQL 17 de migraciones, esquema, RLS, aislamiento entre tenants y auditoría append-only.
 - Pruebas unitarias y typecheck de la API.
-- Workflow de despliegue manual protegido por preflight de base dedicada, Hyperdrive, R2 y OIDC.
+- Workflow de despliegue manual protegido por preflight de base dedicada, Hyperdrive y OIDC; R2 está fuera del alcance activo.
 
 ## Qué no está terminado
 
-El portal actual es una primera superficie documental, no el sistema contable completo. Faltan la provisión de usuarios/organizaciones, aceptación documental tras antivirus, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad, base dedicada, Hyperdrive, R2 y hosting de producción aún no están conectados. Los documentos recibidos permanecen en cuarentena. No usar con expedientes reales ni ofrecer como contabilidad automatizada hasta cerrar las puertas de lanzamiento.
+El portal actual es una primera superficie documental, no el sistema contable completo. Faltan la provisión de usuarios/organizaciones, verificación del acceso a referencias, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad, base dedicada, Hyperdrive y hosting de producción aún no están conectados. R2 está deliberadamente desactivado y no es requisito del primer modo: el cliente conserva los archivos en su proveedor y Accountant OS registra únicamente referencias y metadatos. No usar enlaces públicos ni cargar datos reales hasta cerrar las puertas de identidad, base de datos, permisos y privacidad.
 
 ## Fuentes y especificaciones
 
@@ -39,7 +39,7 @@ En PostgreSQL 17, consulta el workflow `.github/workflows/postgres-migrations.ym
 
 ## Despliegue controlado
 
-Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de producción es manual; necesita un PostgreSQL dedicado vacío, Hyperdrive dedicado, bucket R2 privado y un proveedor OIDC real. No reutilizar la base de otro Worker. CI verde no equivale a certificación contable ni autorización de producción.
+Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de producción es manual; necesita un PostgreSQL dedicado vacío, Hyperdrive dedicado y un proveedor OIDC real; el modo actual no usa R2. No reutilizar la base de otro Worker. CI verde no equivale a certificación contable ni autorización de producción.
 
 
 ## Estrategia de startup 2027–2028
