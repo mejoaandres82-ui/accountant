@@ -275,13 +275,13 @@ RETURNS TABLE (
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = pg_catalog, integrations
-AS $
+AS $agro$
   SELECT c.organization_id,c.legal_entity_id,c.source_tenant_id
     FROM integrations.nodaltra_agro_connections c
    WHERE c.token_hash=p_token_hash
      AND c.source_tenant_id=p_source_tenant_id
      AND c.status='active'
-$;
+$agro$;
 
 ALTER FUNCTION integrations.get_nodaltra_agro_connection(text,uuid) OWNER TO nodaltra_schema_owner;
 REVOKE ALL ON FUNCTION integrations.get_nodaltra_agro_connection(text,uuid) FROM PUBLIC;
