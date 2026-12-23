@@ -60,12 +60,12 @@ The task's `accepted` status means the accountant accepted the intake request. I
 
 ## Communication boundaries
 
-The portal returns a one-time link for copying or opening WhatsApp with a prefilled message. There is no configured outbound email sender, WhatsApp Business API, SMS gateway or scheduled reminder worker. The database outbox receives events, but event persistence is not message delivery. Do not claim that a message was sent unless a delivery adapter is provisioned and its provider confirms delivery.
+The portal returns a one-time link for copying or opening WhatsApp with a prefilled message. There is no configured outbound email sender, WhatsApp Business API or SMS gateway. A Cloudflare Cron Trigger runs every 15 minutes and creates tenant-scoped in-app notices for due-soon, due-today and 1/3/7-day overdue requests, plus 1/3/7-day staff reminders for submissions waiting for review. The portal refreshes the in-app inbox every minute while visible. These are application notifications, not emails or WhatsApp messages; the outbox does not imply external delivery.
 
 ## What remains outside this automation
 
 - Provisioning the first accounting-firm organization, legal entity and initial staff identities.
-- Email/WhatsApp/SMS delivery, delivery receipts, reminder schedules and escalation policies.
+- Email/WhatsApp/SMS delivery and delivery receipts. In-app reminder schedules and 1/3/7-day escalation are implemented; outbound communication remains a separate adapter.
 - OAuth integration to Drive/OneDrive, provider ACL verification, automatic folder creation and direct photo upload into customer-owned storage.
 - Binary hosting, antivirus, file parsing, OCR, CFDI XML/PDF reconciliation and source-content validation.
 - Tax calculations, SAT filings, payroll, bookkeeping, journal posting, payments and period close.
@@ -83,3 +83,7 @@ The portal returns a one-time link for copying or opening WhatsApp with a prefil
 - Every invitation, submission and decision has an auditable event.
 - CI applies the full migration chain to PostgreSQL 17 and checks forced RLS plus client role privileges.
 - Production remains blocked until the actual staging flow has been executed with a real OIDC provider and a dedicated PostgreSQL/Hyperdrive instance.
+
+## In-app notification engine
+
+See [NOTIFICATION_ENGINE_OPERATING_MODEL.md](NOTIFICATION_ENGINE_OPERATING_MODEL.md) for schedule, recipient rules, idempotency, retry behavior, database role boundaries and production acceptance criteria. The engine stores notices inside the application only; it does not send external messages or expose file URLs.
