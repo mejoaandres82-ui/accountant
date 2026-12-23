@@ -112,7 +112,7 @@ jobs:
       - name: Verify portal root and OIDC callback route
         run: |
           curl --fail --silent --show-error --retry 6 --retry-delay 5 "$PORTAL_BASE_URL/"
-          curl --fail --silent --show-error --retry 6 --retry-delay 5 "$PORTAL_BASE_URL/auth/callback"
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 -H "Sec-Fetch-Mode: navigate" "$PORTAL_BASE_URL/auth/callback"
 
   skipped-without-confirmation:
     if: ${{ !inputs.confirm_staging }}
