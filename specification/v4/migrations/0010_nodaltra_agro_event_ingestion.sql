@@ -218,13 +218,13 @@ BEGIN
   )
   RETURNING id INTO v_transaction_id;
 
-  UPDATE integrations.inbox_events
+  UPDATE integrations.inbox_events AS inbox
      SET status='processed',processed_at=now()
-   WHERE id=v_inbox_id AND organization_id=v_connection.organization_id;
+   WHERE inbox.id=v_inbox_id AND inbox.organization_id=v_connection.organization_id;
 
-  UPDATE integrations.nodaltra_agro_connections
+  UPDATE integrations.nodaltra_agro_connections AS connection
      SET last_seen_at=now(),last_event_at=p_occurred_at,updated_at=now()
-   WHERE id=v_connection.id AND organization_id=v_connection.organization_id;
+   WHERE connection.id=v_connection.id AND connection.organization_id=v_connection.organization_id;
 
   INSERT INTO audit.audit_events (
     organization_id,actor_type,actor_id,action,resource_type,resource_id,
