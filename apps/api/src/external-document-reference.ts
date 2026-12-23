@@ -13,6 +13,7 @@ export interface ExternalDocumentReferenceInput {
   sourceProvider: ExternalDocumentProvider;
   sourceUrl: string;
   displayName: string;
+  taskId: string | null;
 }
 
 const DOCUMENT_TYPES = new Set([
@@ -83,6 +84,10 @@ export function parseExternalDocumentReference(value: unknown): ExternalDocument
       : "unclassified";
   const displayName =
     typeof body.displayName === "string" ? body.displayName.trim() : "";
+  const taskId = typeof body.taskId === "string" && body.taskId.trim() ? body.taskId.trim() : null;
+  if (taskId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
+    throw new HttpError(400, "INVALID_CLIENT_TASK_ID", "The client task ID must be a UUID.");
+  }
   if (!displayName || displayName.length > 180) {
     throw new HttpError(400, "INVALID_DOCUMENT_NAME", "The document name must contain 1–180 characters.");
   }
@@ -92,6 +97,7 @@ export function parseExternalDocumentReference(value: unknown): ExternalDocument
     documentType: documentType as ExternalDocumentReferenceInput["documentType"],
     sourceProvider,
     sourceUrl: url.toString(),
-    displayName
+    displayName,
+    taskId
   };
 }
