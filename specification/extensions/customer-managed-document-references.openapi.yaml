@@ -148,3 +148,29 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
+  schemas:
+    CustomerManagedDocumentReference:
+      $ref: './customer-managed-document-reference.schema.json'
+    CustomerManagedDocumentReferenceResult:
+      type: object
+      required: [documentId, status, sourceType, storageMode, sourceProvider, idempotentReplay, message]
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: pending_review
+        sourceType:
+          type: string
+          const: external_reference
+        storageMode:
+          type: string
+          const: customer_managed
+        sourceProvider:
+          type: string
+          enum: [google_drive, microsoft_onedrive, microsoft_sharepoint, dropbox, box]
+        idempotentReplay:
+          type: boolean
+        message:
+          type: string
