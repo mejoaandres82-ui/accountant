@@ -1,0 +1,63 @@
+name: Import and verify original accounting source archives
+
+on:
+  push:
+    branches:
+      - feat/launch-without-r2-and-source-import
+    paths:
+      - source-archives/NODALTRA_Accounting_OS_Blueprint_v4.zip
+      - source-archives/NODALTRA_Trust_Integrity_Hardening_v1.zip
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: original-source-import-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-expand:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Verify original ZIP SHA-256
+        run: |
+          set -euo pipefail
+          echo "c669f1bdb444e7bb004e3c17d80011dc273ec57903e2a86b207a5da319666b91  source-archives/NODALTRA_Accounting_OS_Blueprint_v4.zip" | sha256sum -c -
+          echo "f510f1612a7324a0d950d33785df0097d7faf840234fe3f8133165c6e2a544ea  source-archives/NODALTRA_Trust_Integrity_Hardening_v1.zip" | sha256sum -c -
+      - name: Expand original packages without changing their file bytes
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          rm -rf source-archives/expanded
+          mkdir -p "$TMP_DIR/v4" "$TMP_DIR/trust" source-archives/expanded
+          unzip -q source-archives/NODALTRA_Accounting_OS_Blueprint_v4.zip -d "$TMP_DIR/v4"
+          unzip -q source-archives/NODALTRA_Trust_Integrity_Hardening_v1.zip -d "$TMP_DIR/trust"
+          cp -a "$TMP_DIR/v4/NODALTRA_Accounting_OS_Blueprint_v4" source-archives/expanded/v4
+          cp -a "$TMP_DIR/trust/NODALTRA_Accounting_OS_Trust_Integrity_v1" source-archives/expanded/trust-integrity
+          V4_COUNT="$(find source-archives/expanded/v4 -type f | wc -l | tr -d ' ')"
+          TRUST_COUNT="$(find source-archives/expanded/trust-integrity -type f | wc -l | tr -d ' ')"
+          test "$V4_COUNT" = "80"
+          test "$TRUST_COUNT" = "26"
+          echo "Expanded file count: v4=$V4_COUNT trust-integrity=$TRUST_COUNT"
+      - name: Verify all 106 original file hashes
+        working-directory: source-archives/expanded
+        run: |
+          set -euo pipefail
+          grep -v '  archives/' ../../specification/source-archive-provenance/SHA256SUMS.original.txt | sha256sum -c -
+      - name: Commit verified source files to the import branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source-archives/expanded
+          if git diff --cached --quiet; then
+            echo "Original source files already match the recorded SHA-256 manifest."
+          else
+            git commit -m "chore: expand and verify 106 original source files"
+            git push origin "HEAD:${{ github.ref_name }}"
+          fi
