@@ -18,7 +18,7 @@ if [[ "$ledger_exists" != "t" ]]; then
 fi
 
 shopt -s nullglob
-migrations=("$MIGRATION_DIR"/000*.sql)
+migrations=("$MIGRATION_DIR"/[0-9][0-9][0-9][0-9]_*.sql)
 if [[ ${#migrations[@]} -eq 0 ]]; then
   echo "No ordered SQL migrations found." >&2
   exit 1
