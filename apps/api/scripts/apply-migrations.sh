@@ -9,9 +9,13 @@ PSQL=(psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -q)
 
 ledger_exists="$("${PSQL[@]}" -Atc "SELECT to_regclass('public.nodaltra_schema_migrations') IS NOT NULL")"
 if [[ "$ledger_exists" != "t" ]]; then
-  existing_tables="$("${PSQL[@]}" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type='BASE TABLE'")"
-  if [[ "$existing_tables" != "0" ]]; then
-    echo "Refusing to bootstrap: target database is not empty and has no NODALTRA migration ledger." >&2
+  # The canonical NODALTRA Supabase Postgres is shared with other services.
+  # Only NODALTRA-owned schemas count when deciding whether this app is already
+  # installed. Unrelated public/auth/storage tables do not prevent first install.
+  app_tables="$("${PSQL[@]}" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = ANY (ARRAY['accounting','assets','assurance','audit','budget','close','config','controls','decision','documents','expenses','governance','government','identity','intake','integrations','inventory','master','onboarding','operations','payables','payroll','platform','platform_update','practice','procurement','receivables','reporting','sales','security','tax','tenancy','treasury','workflow']) AND table_type='BASE TABLE'")"
+  if [[ "$app_tables" != "0" ]]; then
+    echo "Refusing to bootstrap: NODALTRA application schemas already contain tables but no nodaltra_schema_migrations ledger exists." >&2
+    echo "Run the schema reconciliation/baselining process before deploying; no migration was applied." >&2
     exit 1
   fi
   "${PSQL[@]}" -c "CREATE TABLE public.nodaltra_schema_migrations (migration_name text PRIMARY KEY, sha256 char(64) NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"
