@@ -198,3 +198,28 @@ export async function ingestNodaltraAgroEvent(
     throw error;
   }
 }
+
+
+export async function verifyNodaltraAgroConnectionToken(
+  request: Request, env: Env, traceId: string
+): Promise<Response> {
+  if(request.headers.has("origin")) {
+    throw new HttpError(403,"BROWSER_ORIGIN_NOT_ALLOWED","Machine-to-machine integration requests must not include a browser Origin header.");
+  }
+  const token=bearerToken(request);
+  const url=new URL(request.url);
+  const sourceTenantId=url.searchParams.get("sourceTenantId")||"";
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sourceTenantId)) {
+    throw new HttpError(400,"INVALID_SOURCE_TENANT","A valid sourceTenantId query parameter is required.");
+  }
+  const tokenHash=await sha256Hex(token);
+  const rows=await getDb(env).unsafe(
+    "SELECT * FROM integrations.get_nodaltra_agro_connection($1::text,$2::uuid)",
+    [tokenHash,sourceTenantId]
+  );
+  if(!rows[0]) throw new HttpError(401,"INVALID_INTEGRATION_CREDENTIAL","The token is revoked or is not mapped to this Agro tenant.");
+  return json({
+    connected:true,provider:"nodaltra_agro",sourceTenantId,
+    organizationId:rows[0].organization_id,legalEntityId:rows[0].legal_entity_id,traceId
+  });
+}
