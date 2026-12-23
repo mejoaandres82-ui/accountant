@@ -44,6 +44,7 @@ async function main() {
   const accountId = requireEnv("CLOUDFLARE_ACCOUNT_ID");
   const token = requireEnv("CLOUDFLARE_API_TOKEN");
   const hyperdriveId = requireEnv("ACCOUNTING_HYPERDRIVE_ID");
+  const expectedHyperdriveName = process.env.EXPECTED_HYPERDRIVE_NAME?.trim() || "nodaltra-accounting-postgres";
   const databaseUrlRaw = requireEnv("ACCOUNTING_DATABASE_URL");
   const issuer = requireEnv("OIDC_ISSUER");
   const audience = requireEnv("OIDC_AUDIENCE");
@@ -84,14 +85,18 @@ async function main() {
   const hyperdrive = await cloudflareGet(
     accountId, token, `hyperdrive/configs/${hyperdriveId}`, "Accounting Hyperdrive"
   );
-  if (hyperdrive.name !== "nodaltra-accounting-postgres") {
-    throw new Error("Hyperdrive must be a dedicated configuration named nodaltra-accounting-postgres. Do not reuse nodaltra-postgres or a database shared with another application.");
+  if (hyperdrive.name !== expectedHyperdriveName) {
+    throw new Error(`Hyperdrive must be a dedicated configuration named ${expectedHyperdriveName}. Do not reuse nodaltra-postgres or a database shared with another application.`);
   }
   const origin = hyperdrive.origin ?? {};
   const originHost = String(origin.host ?? "").toLowerCase();
   const originDatabase = String(origin.database ?? "");
+  const originUser = String(origin.user ?? "");
   if (!["postgres", "postgresql"].includes(String(origin.scheme ?? "").toLowerCase())) {
     throw new Error("The accounting Hyperdrive origin must be PostgreSQL.");
+  }
+  if (originUser !== "nodaltra_accounting_login") {
+    throw new Error("Hyperdrive must use the dedicated least-privilege login nodaltra_accounting_login, not a database administrator or NOLOGIN runtime role.");
   }
   if (!originHost || originHost !== databaseUrl.hostname.toLowerCase()) {
     throw new Error("ACCOUNTING_DATABASE_URL host does not match the dedicated Hyperdrive origin.");
@@ -105,7 +110,8 @@ async function main() {
     throw new Error("ACCOUNTING_DATABASE_URL database name does not match the dedicated Hyperdrive origin.");
   }
 
-  const configPath = path.resolve("wrangler.toml");
+  const configRelativePath = process.env.WRANGLER_CONFIG_PATH?.trim() || "wrangler.toml";
+  const configPath = path.resolve(configRelativePath);
   let config = fs.readFileSync(configPath, "utf8");
   const replacements = new Map([
     ["__ACCOUNTING_HYPERDRIVE_ID__", hyperdriveId],
