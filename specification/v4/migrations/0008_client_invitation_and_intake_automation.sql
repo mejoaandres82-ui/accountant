@@ -212,7 +212,9 @@ DECLARE
   v_existing_status text;
   v_organization_name text;
 BEGIN
-  IF p_token_hash !~ '^[a-f0-9]{64}
+  IF p_token_hash !~ '^[a-f0-9]{64}$'
+     OR p_trace_id IS NULL
+     OR NULLIF(trim(p_auth_subject),'') IS NULL
      OR length(p_auth_subject)>255
      OR NULLIF(trim(p_email),'') IS NULL
      OR length(p_email)>320
