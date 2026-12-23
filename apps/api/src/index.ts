@@ -2,6 +2,7 @@ import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
 import { errorResponse, HttpError } from "./errors";
 import { validateDocument } from "./document-validation";
+import { assertSafeDocumentMimeType, sanitizeDocumentFilename, verifyDocumentPayloadIntegrity } from "./document-storage";
 import type { Env } from "./types";
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
@@ -287,24 +288,27 @@ async function downloadDocument(request: Request, env: Env, orgId: string, docum
 
   if (!row) throw new HttpError(404, "DOCUMENT_NOT_FOUND", "The document was not found or is not available to this user.");
   const content = row.content instanceof Uint8Array ? row.content : new Uint8Array(row.content);
-  if (content.byteLength !== Number(row.byte_size) || content.byteLength !== Number(row.file_size_bytes)) {
-    throw new HttpError(500, "DOCUMENT_INTEGRITY_FAILURE", "The stored document failed its size integrity check.");
-  }
-  const digest = await crypto.subtle.digest("SHA-256", content);
-  const actualHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
-  if (actualHash !== String(row.payload_sha256).trim() || actualHash !== String(row.document_sha256).trim()) {
-    throw new HttpError(500, "DOCUMENT_INTEGRITY_FAILURE", "The stored document failed its SHA-256 integrity check.");
+  const payloadHash = String(row.payload_sha256).trim().toLowerCase();
+  const documentHash = String(row.document_sha256).trim().toLowerCase();
+  const expectedSize = Number(row.byte_size);
+  if (payloadHash !== documentHash ||
+      !await verifyDocumentPayloadIntegrity(content, payloadHash, expectedSize) ||
+      expectedSize !== Number(row.file_size_bytes)) {
+    throw new HttpError(500, "DOCUMENT_INTEGRITY_FAILURE", "The stored document failed its size or SHA-256 integrity check.");
   }
 
-  const filenameRaw = String(row.metadata?.originalFilename ?? ("document-" + documentId));
-  const filename = filenameRaw.replace(/[\\/\r\n"\u0000-\u001f]/g, "_").replace(/[^\x20-\x7e]/g, "_").slice(0, 120) || ("document-" + documentId);
+  const mimeType = assertSafeDocumentMimeType(String(row.mime_type));
+  const filename = sanitizeDocumentFilename(
+    String(row.metadata?.originalFilename ?? ""),
+    "document-" + documentId
+  );
   const headers = new Headers({
-    "Content-Type": String(row.mime_type),
+    "Content-Type": mimeType,
     "Content-Length": String(content.byteLength),
     "Content-Disposition": "attachment; filename=\"" + filename + "\"",
     "Cache-Control": "private, no-store",
     "X-Document-Status": String(row.status),
-    "X-Document-SHA256": actualHash,
+    "X-Document-SHA256": payloadHash,
     "X-Content-Type-Options": "nosniff"
   });
   return new Response(content, { status: 200, headers });
