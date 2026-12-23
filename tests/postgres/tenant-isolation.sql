@@ -63,6 +63,15 @@ INSERT INTO documents.documents (
  repeat('a',64),'quarantined','{}'::jsonb
 );
 
+INSERT INTO documents.external_references (
+ id,organization_id,legal_entity_id,document_type,source_provider,source_url,display_name,status,
+ submitted_by_user_id,idempotency_key,request_hash
+) VALUES (
+ 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa41','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',NULL,
+ 'invoice','google_drive','https://drive.google.com/file/d/tenant-a/view','Tenant A invoice',
+ 'pending_review','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01','docref-tenant-a-key-0001',repeat('b',64)
+);
+
 INSERT INTO audit.audit_events (
  organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata
 ) VALUES (
@@ -106,6 +115,22 @@ BEGIN
     FROM documents.documents
    WHERE organization_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid;
   IF v_count <> 0 THEN RAISE EXCEPTION 'Tenant B can read Tenant A documents'; END IF;
+  SELECT count(*) INTO v_count
+    FROM documents.external_references
+   WHERE organization_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid;
+  IF v_count <> 0 THEN RAISE EXCEPTION 'Tenant B can read Tenant A external document references'; END IF;
+
+  INSERT INTO documents.external_references (
+   id,organization_id,legal_entity_id,document_type,source_provider,source_url,display_name,status,
+   submitted_by_user_id,idempotency_key,request_hash
+  ) VALUES (
+   'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',NULL,
+   'invoice','google_drive','https://drive.google.com/file/d/tenant-b/view','Tenant B invoice',
+   'pending_review','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01','docref-tenant-b-key-0001',repeat('c',64)
+  );
+
+  SELECT count(*) INTO v_count FROM documents.external_references;
+  IF v_count <> 1 THEN RAISE EXCEPTION 'Tenant B should only see its own external document reference'; END IF;
 END $$;
 ROLLBACK;
 
