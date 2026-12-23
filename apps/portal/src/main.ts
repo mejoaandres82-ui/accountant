@@ -4,7 +4,7 @@ import {
   getDocuments,
   getLegalEntities,
   getOrganizations,
-  uploadDocument,
+  registerDocumentReference,
   type AccountingDocument,
   type DocumentDetail,
   type DocumentFilters,
@@ -145,25 +145,26 @@ function renderAppShell(userLabel: string): void {
           <section class="documents-panel">
             <div class="panel-heading"><div><p class="eyebrow">EXPEDIENTES</p><h2>Documentos recibidos</h2><p class="muted">Los archivos nuevos permanecen en cuarentena hasta su aceptación.</p></div><span class="count-label" id="document-count">0 elementos</span></div>
             <div class="toolbar">
-              <div class="field field--compact"><label for="status-filter">Estado</label><select id="status-filter"><option value="">Todos</option><option value="quarantined">En cuarentena</option><option value="accepted">Aceptados</option><option value="rejected">Rechazados</option><option value="archived">Archivados</option></select></div>
+              <div class="field field--compact"><label for="status-filter">Estado</label><select id="status-filter"><option value="">Todos</option><option value="pending_review">Pendiente de revisión</option><option value="needs_access">Acceso pendiente</option><option value="quarantined">En cuarentena (archivo heredado)</option><option value="accepted">Aceptados</option><option value="rejected">Rechazados</option><option value="archived">Archivados</option></select></div>
               <div class="field field--compact"><label for="type-filter">Tipo</label><select id="type-filter"><option value="">Todos los tipos</option><option value="invoice">Factura</option><option value="receipt">Recibo</option><option value="bank_statement">Estado de cuenta</option><option value="payroll_support">Soporte de nómina</option><option value="contract">Contrato</option><option value="other">Otro</option><option value="unclassified">Sin clasificar</option></select></div>
               <div class="toolbar-spacer"></div>
               <form id="upload-form" class="upload-form">
-                <label class="button button--primary upload-button" for="document-file">＋ Cargar documento</label>
-                <input id="document-file" name="file" type="file" accept=".pdf,.xml,.jpg,.jpeg,.png,application/pdf,application/xml,image/jpeg,image/png" required />
+                <input id="source-url" name="sourceUrl" type="url" placeholder="Enlace privado de Drive, OneDrive, SharePoint, Dropbox o Box" aria-label="Enlace privado del documento" required />
+                <input id="display-name" name="displayName" type="text" maxlength="180" placeholder="Nombre del documento" aria-label="Nombre del documento" required />
                 <select id="upload-entity" aria-label="Entidad legal para el documento"><option value="">Entidad sin especificar</option></select>
                 <select id="upload-type" aria-label="Tipo de documento"><option value="unclassified">Sin clasificar</option><option value="invoice">Factura</option><option value="receipt">Recibo</option><option value="bank_statement">Estado de cuenta</option><option value="payroll_support">Soporte de nómina</option><option value="contract">Contrato</option><option value="other">Otro</option></select>
-                <button id="upload-submit" class="button button--secondary" type="submit" disabled>Enviar</button>
+                <button id="upload-submit" class="button button--secondary" type="submit" disabled>Registrar referencia</button>
               </form>
             </div>
             <div id="selected-file" class="selected-file" hidden></div>
+            <p class="storage-note">Sin almacenamiento propio: el archivo permanece en el repositorio del cliente. Comparte el enlace solo con usuarios autorizados; evita enlaces públicos o de “cualquiera con el enlace”.
             <div class="table-wrap">
               <table><thead><tr><th>DOCUMENTO</th><th>TIPO</th><th>ENTIDAD</th><th>ESTADO</th><th>RECIBIDO</th><th></th></tr></thead><tbody id="document-rows"></tbody></table>
             </div>
             <div class="empty-state" id="empty-state" hidden><span>▤</span><strong>No hay documentos en esta vista</strong><p>Los documentos cargados por la empresa aparecerán aquí.</p></div>
             <div class="table-footer"><span id="pagination-label">Mostrando 0 elementos</span><button id="load-more" class="button button--secondary button--small" hidden>Ver más</button></div>
           </section>
-          <p class="compliance-note">Accountant OS prepara y organiza evidencia. Los documentos cargados no se consideran aceptados ni contabilizados automáticamente.</p>
+          <p class="compliance-note">Accountant OS registra referencias a archivos gestionados por el cliente. No copia, almacena, descarga ni escanea esos archivos; el contador debe verificar que su acceso esté autorizado.</p>
         </section>
       </main>
       <aside class="detail-drawer" id="detail-drawer" aria-hidden="true">
@@ -190,8 +191,9 @@ function renderAppShell(userLabel: string): void {
   root!.querySelector<HTMLSelectElement>("#status-filter")?.addEventListener("change", () => void loadDocuments(false));
   root!.querySelector<HTMLSelectElement>("#type-filter")?.addEventListener("change", () => void loadDocuments(false));
   root!.querySelector<HTMLButtonElement>("#load-more")?.addEventListener("click", () => void loadDocuments(true));
-  root!.querySelector<HTMLInputElement>("#document-file")?.addEventListener("change", onFileSelected);
-  root!.querySelector<HTMLFormElement>("#upload-form")?.addEventListener("submit", onUpload);
+  root!.querySelector<HTMLInputElement>("#source-url")?.addEventListener("input", onSourceUrlChanged);
+  root!.querySelector<HTMLInputElement>("#display-name")?.addEventListener("input", onSourceUrlChanged);
+  root!.querySelector<HTMLFormElement>("#upload-form")?.addEventListener("submit", onRegisterReference);
 }
 
 function errorMessage(error: unknown): string {
@@ -274,11 +276,24 @@ async function loadDocuments(append: boolean): Promise<void> {
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
     quarantined: "En cuarentena",
+    pending_review: "Pendiente de revisión",
+    needs_access: "Acceso pendiente",
     accepted: "Aceptado",
     rejected: "Rechazado",
     archived: "Archivado"
   };
   return labels[status] ?? status;
+}
+
+function providerLabel(provider: string | null): string {
+  const labels: Record<string, string> = {
+    google_drive: "Google Drive",
+    microsoft_onedrive: "OneDrive",
+    microsoft_sharepoint: "SharePoint",
+    dropbox: "Dropbox",
+    box: "Box"
+  };
+  return provider ? (labels[provider] ?? provider) : "Archivo gestionado por plataforma";
 }
 
 function typeLabel(type: string): string {
@@ -317,7 +332,10 @@ function renderDocumentRows(): void {
     const name = element("button", "document-name", doc.originalFilename || "Documento sin nombre");
     name.type = "button";
     name.dataset.documentId = doc.id;
-    const sub = element("span", "document-sub", `${doc.mimeType} · ${formatBytes(doc.byteLength)}`);
+    const subLabel = doc.storageMode === "customer_managed"
+      ? `${providerLabel(doc.sourceProvider)} · Archivo en almacenamiento del cliente`
+      : `${doc.mimeType} · ${formatBytes(doc.byteLength)}`;
+    const sub = element("span", "document-sub", subLabel);
     nameCell.append(name, sub);
     const typeCell = element("td", undefined, typeLabel(doc.documentType));
     const entityCell = element("td", undefined, entityName(doc.legalEntityId));
@@ -344,7 +362,7 @@ function renderDocumentRows(): void {
   const navCount = root!.querySelector<HTMLElement>("#nav-doc-count");
   const more = root!.querySelector<HTMLButtonElement>("#load-more");
   if (total) total.textContent = String(documents.length);
-  if (quarantine) quarantine.textContent = String(documents.filter((doc) => doc.status === "quarantined").length);
+  if (quarantine) quarantine.textContent = String(documents.filter((doc) => doc.status === "pending_review" || doc.status === "needs_access" || doc.status === "quarantined").length);
   if (accepted) accepted.textContent = String(documents.filter((doc) => doc.status === "accepted").length);
   if (count) count.textContent = `${documents.length} elementos`;
   if (pagination) pagination.textContent = `Mostrando ${documents.length} registros`;
@@ -375,18 +393,25 @@ function renderDetail(doc: DocumentDetail): void {
   content.replaceChildren();
   const status = element("span", `status-pill status-pill--${doc.status}`, statusLabel(doc.status));
   const title = element("h3", "detail-title", doc.originalFilename || "Documento sin nombre");
-  const description = element("p", "muted", "Metadatos y estado del expediente. El archivo permanece en almacenamiento privado.");
+  const description = element(
+    "p",
+    "muted",
+    doc.storageMode === "customer_managed"
+      ? "Referencia externa. Accountant OS no almacena, copia, descarga ni escanea el archivo."
+      : "Metadatos y estado de un archivo almacenado en la plataforma."
+  );
   content.append(status, title, description);
 
   const fields: Array<[string, string]> = [
     ["Tipo", typeLabel(doc.documentType)],
     ["Entidad legal", entityName(doc.legalEntityId)],
     ["Estado de revisión", statusLabel(doc.status)],
-    ["Escaneo", doc.scanStatus === "pending" ? "Pendiente" : doc.scanStatus],
+    ["Origen", doc.storageMode === "customer_managed" ? providerLabel(doc.sourceProvider) : "Almacenamiento de plataforma"],
+    ["Estado de escaneo", doc.scanStatus === "not_applicable" ? "No aplica: el archivo permanece fuera de NODALTRA" : doc.scanStatus],
     ["Formato", doc.mimeType],
-    ["Tamaño", formatBytes(doc.byteLength)],
-    ["Fecha de recepción", dateLabel(doc.receivedAt)],
-    ["SHA-256", doc.sha256]
+    ["Tamaño", doc.storageMode === "customer_managed" ? "No transferido" : formatBytes(doc.byteLength)],
+    ["Fecha de registro", dateLabel(doc.receivedAt)],
+    ["SHA-256", doc.sha256 ?? "No calculado por NODALTRA"]
   ];
   const list = element("dl", "detail-list");
   for (const [label, value] of fields) {
@@ -395,6 +420,15 @@ function renderDetail(doc: DocumentDetail): void {
     list.append(wrapper);
   }
   content.append(list);
+  if (doc.sourceUrl) {
+    const warning = element("p", "storage-note", "Este enlace puede conceder acceso al archivo. Confirma que el proveedor lo restringe a las personas invitadas.");
+    const sourceLink = element("a", "external-source-link", "Abrir archivo en el repositorio del cliente ↗");
+    sourceLink.href = doc.sourceUrl;
+    sourceLink.target = "_blank";
+    sourceLink.rel = "noopener noreferrer";
+    sourceLink.referrerPolicy = "no-referrer";
+    content.append(warning, sourceLink);
+  }
   drawer.classList.add("detail-drawer--open");
   drawer.setAttribute("aria-hidden", "false");
 }
@@ -405,41 +439,61 @@ function closeDetail(): void {
   drawer?.setAttribute("aria-hidden", "true");
 }
 
-function onFileSelected(event: Event): void {
-  const input = event.currentTarget as HTMLInputElement;
-  const file = input.files?.[0];
-  const selected = root!.querySelector<HTMLDivElement>("#selected-file");
+function onSourceUrlChanged(): void {
+  const urlInput = root!.querySelector<HTMLInputElement>("#source-url");
+  const nameInput = root!.querySelector<HTMLInputElement>("#display-name");
   const submit = root!.querySelector<HTMLButtonElement>("#upload-submit");
-  if (selected) {
-    selected.hidden = !file;
-    selected.textContent = file ? `${file.name} · ${formatBytes(file.size)}` : "";
+  const selected = root!.querySelector<HTMLDivElement>("#selected-file");
+  const urlValue = urlInput?.value.trim() ?? "";
+  const nameValue = nameInput?.value.trim() ?? "";
+  let validUrl = false;
+  try {
+    const parsed = new URL(urlValue);
+    validUrl = parsed.protocol === "https:" && Boolean(parsed.hostname);
+  } catch {
+    validUrl = false;
   }
-  if (submit) submit.disabled = !file || loading;
+  if (selected) {
+    selected.hidden = !urlValue;
+    selected.textContent = urlValue
+      ? "No se transferirá el archivo. Solo se registrarán el enlace y sus metadatos."
+      : "";
+  }
+  if (submit) submit.disabled = loading || !validUrl || !nameValue || nameValue.length > 180;
 }
 
-async function onUpload(event: SubmitEvent): Promise<void> {
+async function onRegisterReference(event: SubmitEvent): Promise<void> {
   event.preventDefault();
-  const fileInput = root!.querySelector<HTMLInputElement>("#document-file");
-  const file = fileInput?.files?.[0];
-  if (!file || !activeOrganizationId) return;
-  const entity = root!.querySelector<HTMLSelectElement>("#upload-entity")?.value ?? "";
-  const type = root!.querySelector<HTMLSelectElement>("#upload-type")?.value ?? "unclassified";
+  if (!activeOrganizationId) return;
+  const sourceUrl = root!.querySelector<HTMLInputElement>("#source-url")?.value.trim() ?? "";
+  const displayName = root!.querySelector<HTMLInputElement>("#display-name")?.value.trim() ?? "";
+  const legalEntityId = root!.querySelector<HTMLSelectElement>("#upload-entity")?.value ?? "";
+  const documentType = root!.querySelector<HTMLSelectElement>("#upload-type")?.value ?? "unclassified";
+  if (!sourceUrl || !displayName) return;
 
   showLoading(true);
   try {
-    const result = await uploadDocument(accessToken, activeOrganizationId, file, entity, type);
-    setMessage(`Documento recibido y guardado en cuarentena. ID: ${result.documentId}. No se ha aceptado ni contabilizado.`, "success");
-    fileInput!.value = "";
+    const result = await registerDocumentReference(accessToken, activeOrganizationId, {
+      sourceUrl,
+      displayName,
+      legalEntityId,
+      documentType
+    });
+    setMessage(
+      `Referencia registrada: ${result.documentId}. El archivo sigue en ${providerLabel(result.sourceProvider)} y no fue copiado a NODALTRA.`,
+      "success"
+    );
+    root!.querySelector<HTMLInputElement>("#source-url")!.value = "";
+    root!.querySelector<HTMLInputElement>("#display-name")!.value = "";
     const selected = root!.querySelector<HTMLDivElement>("#selected-file");
     if (selected) selected.hidden = true;
-    const submit = root!.querySelector<HTMLButtonElement>("#upload-submit");
-    if (submit) submit.disabled = true;
     showLoading(false);
     await loadDocuments(false);
   } catch (error) {
     setMessage(errorMessage(error), "error");
   } finally {
     showLoading(false);
+    onSourceUrlChanged();
   }
 }
 
