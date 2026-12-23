@@ -6,6 +6,7 @@ on:
       - main
       - feat/accounting-os-foundation-v1
       - chore/launch-readiness-and-deploy
+      - feat/accountant-agro-integration-ingestion
   pull_request:
   workflow_dispatch:
 
@@ -64,3 +65,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/tenant-isolation.sql
+
+      - name: Verify NODALTRA Agro integration mapping, idempotency and draft-only intake
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/nodaltra-agro-integration.sql
