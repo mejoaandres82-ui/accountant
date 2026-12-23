@@ -52,16 +52,15 @@ DECLARE
   v_super boolean;
   v_bypass boolean;
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nodaltra_app') THEN
-    SELECT rolsuper,rolbypassrls INTO v_super,v_bypass
-      FROM pg_roles WHERE rolname='nodaltra_app';
-    IF COALESCE(v_super,true) OR COALESCE(v_bypass,true) THEN
-      RAISE EXCEPTION 'nodaltra_app must not be SUPERUSER or BYPASSRLS';
-    END IF;
-    EXECUTE 'GRANT nodaltra_api_runtime TO nodaltra_app';
-  ELSE
-    RAISE EXCEPTION 'Expected Hyperdrive login role nodaltra_app does not exist';
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nodaltra_app') THEN
+    EXECUTE 'CREATE ROLE nodaltra_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS';
   END IF;
+  SELECT rolsuper,rolbypassrls INTO v_super,v_bypass
+    FROM pg_roles WHERE rolname='nodaltra_app';
+  IF COALESCE(v_super,true) OR COALESCE(v_bypass,true) THEN
+    RAISE EXCEPTION 'nodaltra_app must not be SUPERUSER or BYPASSRLS';
+  END IF;
+  EXECUTE 'GRANT nodaltra_api_runtime TO nodaltra_app';
 END $;
 
 COMMIT;
