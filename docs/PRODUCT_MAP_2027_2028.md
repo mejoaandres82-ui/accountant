@@ -20,18 +20,16 @@
 
 ### B. Operación diaria
 
-1. La empresa envía CFDI, PDF, fotografías, estados de cuenta y documentos autorizados.
-2. La plataforma registra origen, entidad, hash, fecha y versión.
-3. Un proceso seguro valida tipo, tamaño, firma y duplicidad.
-4. El documento permanece en cuarentena hasta escaneo y aceptación.
-5. OCR/IA propone campos y clasificación con evidencia.
-6. Reglas determinísticas validan estructura y coherencia.
-7. El sistema solicita faltantes o abre una excepción.
-8. Una persona autorizada acepta o corrige la propuesta.
-9. El dato confirmado pasa al flujo contable que le corresponde.
+1. La empresa conserva CFDI, PDF, XML, fotografías y estados de cuenta en su propio proveedor de archivos.
+2. Registra en Accountant OS un enlace HTTPS privado, entidad, tipo y nombre visible.
+3. La API valida esquema, proveedor permitido, tenant, entidad y permisos; no solicita ni descarga el archivo.
+4. El registro queda en `pending_review`; el contador abre el proveedor externo.
+5. El contador confirma manualmente que el archivo existe, corresponde a la entidad y es accesible solo a las personas autorizadas.
+6. La persona responsable revisa el contenido directamente en el proveedor del cliente y registra el resultado en el flujo de trabajo.
+7. El sistema solicita faltantes o abre una excepción y mantiene evidencia de la decisión.
 
-**Salida:** documento aceptado y enlazado a una operación o excepción; evidencia de revisión.  
-**Control:** ningún archivo no escaneado o rechazado puede llegar a un flujo de contabilización.
+**Salida:** referencia y decisión de revisión trazables; el archivo original permanece bajo control del cliente.  
+**Control:** Accountant OS no certifica que el archivo exista, sea seguro o siga accesible. No se acepta ni contabiliza contenido que la persona revisora no haya comprobado en el repositorio fuente.
 
 ### C. Corte mensual y cierre
 
@@ -103,7 +101,7 @@ Los nombres siguientes son una taxonomía de producto para organizar el roadmap,
 
 ### Orden real de implementación
 
-- **P0:** seguridad, multiempresa, alta, privacidad, carga, cuarentena, revisión y tareas.
+- **P0:** seguridad, multiempresa, alta, privacidad, referencias externas, revisión y tareas.
 - **P1:** CFDI estructurado, calendario, cuentas por pagar/cobrar, bancos, clasificación, ledger, conciliaciones y cierre.
 - **P2:** cálculo fiscal y presentación controlada, nómina, activos, inventario, analítica e integraciones de mayor complejidad.
 
@@ -116,7 +114,7 @@ Todos los agentes son servicios delimitados con identidad, política y evaluaci�
 | Agente | Entrada | Resultado | Autonomía inicial |
 |---|---|---|---|
 | Intake | Archivo y metadatos | Tipo, entidad probable, duplicado y ruta | Automatizar validación técnica; no aceptar por sí solo |
-| Document AI | Archivo aceptado por escáner | Campos extraídos con página/fragmento fuente y confianza | Proponer; humano corrige |
+| Document AI | Archivo revisado en proveedor del cliente (fuera de Accountant OS) | Campos extraídos con evidencia que registra el contador | No se activa mientras no exista una ruta autorizada de procesamiento de contenido |
 | Completeness | Obligaciones y expediente | Lista de faltantes y responsable | Crear recordatorios; no declarar cumplimiento |
 | CFDI verifier | XML, catálogos y fuente autorizada | Validaciones y diferencias | Automatizar checks determinísticos; excepción a revisión |
 | Classification | Operación, política y antecedentes aprobados | Cuenta y tratamiento sugeridos | Proponer asiento; no contabilizar |
@@ -233,8 +231,8 @@ Cada adaptador debe declarar:
 ## 7. Seguridad, privacidad y recuperación
 
 No introducir expedientes reales hasta tener:
-- R2 habilitado y bucket privado aprovisionado.
-- Escaneo antimalware en flujo antes de aceptación.
+- Repositorios de origen del cliente con permisos restringidos y política de acceso aprobada.
+- Reglas de no-descarga, no-publicación de enlaces y exposición mínima de URL en auditoría.
 - Pruebas positivas y negativas de RLS por tenant.
 - Rotación de secretos y permisos mínimos.
 - TLS, cifrado en reposo, control de llaves y backups documentados.
