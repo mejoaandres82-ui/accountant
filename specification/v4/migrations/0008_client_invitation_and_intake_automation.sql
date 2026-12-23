@@ -109,11 +109,11 @@ CREATE POLICY client_access_invitations_update_redemption
   ON practice.client_access_invitations
   FOR UPDATE
   USING (
-    organization_id=platform.current_organization_id()
-    AND (
-      platform.has_permission('client.invite')
-      OR token_hash=current_setting('app.client_invitation_token_hash',true)
+    (
+      organization_id=platform.current_organization_id()
+      AND platform.has_permission('client.invite')
     )
+    OR token_hash=current_setting('app.client_invitation_token_hash',true)
   )
   WITH CHECK (
     organization_id=platform.current_organization_id()
