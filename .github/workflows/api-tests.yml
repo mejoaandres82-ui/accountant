@@ -6,6 +6,7 @@ on:
       - main
       - feat/accounting-os-foundation-v1
       - chore/launch-readiness-and-deploy
+      - feat/accountant-agro-integration-ingestion
   pull_request:
   workflow_dispatch:
 

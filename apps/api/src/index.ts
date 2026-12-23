@@ -10,6 +10,13 @@ import {
   parseClientInvitation,
   parseClientTaskDecision
 } from "./client-workflow";
+import {
+  createNodaltraAgroConnection,
+  ingestNodaltraAgroEvent,
+  listNodaltraAgroConnections,
+  revokeNodaltraAgroConnection,
+  verifyNodaltraAgroConnectionToken
+} from "./nodaltra-agro-api";
 import type { Env } from "./types";
 
 function json(data: unknown, status = 200): Response {
@@ -694,6 +701,27 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return json({ status: "ready", dependencies: { database: "reachable" }, traceId });
   }
   if (request.method === "GET" && url.pathname === "/api/v1/me") return getMemberships(request, env);
+  if (request.method === "GET" && url.pathname === "/api/v1/integrations/nodaltra-agro/status") {
+    return verifyNodaltraAgroConnectionToken(request, env, traceId);
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/v1/integrations/nodaltra-agro/events") {
+    return ingestNodaltraAgroEvent(request, env, traceId);
+  }
+
+  const agroIntegrationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/integrations\/nodaltra-agro$/);
+  if (request.method === "GET" && agroIntegrationMatch) {
+    return listNodaltraAgroConnections(request, env, agroIntegrationMatch[1]!);
+  }
+  if (request.method === "POST" && agroIntegrationMatch) {
+    return createNodaltraAgroConnection(request, env, agroIntegrationMatch[1]!, traceId);
+  }
+
+  const agroIntegrationRevokeMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/integrations\/nodaltra-agro\/revoke$/);
+  if (request.method === "POST" && agroIntegrationRevokeMatch) {
+    return revokeNodaltraAgroConnection(request, env, agroIntegrationRevokeMatch[1]!, traceId);
+  }
+
 
   if (request.method === "POST" && url.pathname === "/api/v1/client-invitations/accept") {
     return acceptClientInvitation(request, env, traceId);
