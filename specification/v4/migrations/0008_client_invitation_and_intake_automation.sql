@@ -328,7 +328,7 @@ BEGIN
     jsonb_build_object('legalEntityIds',jsonb_build_array(v_invite.legal_entity_id::text)),
     'active'
   )
-  ON CONFLICT (organization_id,user_id,role_key)
+  ON CONFLICT ON CONSTRAINT uq_memberships_organization_id_user_id_role_key
   DO UPDATE SET
     status='active',
     scopes=jsonb_set(
