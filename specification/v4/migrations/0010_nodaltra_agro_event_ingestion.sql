@@ -155,7 +155,7 @@ BEGIN
   VALUES (
     v_connection.organization_id,'nodaltra_agro',p_external_event_id,p_payload_hash,'received'
   )
-  ON CONFLICT (organization_id,provider,external_event_id) DO NOTHING
+  ON CONFLICT ON CONSTRAINT uq_inbox_events_organization_id_provider_external_event DO NOTHING
   RETURNING id INTO v_inbox_id;
 
   IF v_inbox_id IS NULL THEN
