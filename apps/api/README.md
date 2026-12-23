@@ -48,7 +48,7 @@ The migration runner is designed for a newly provisioned, dedicated, empty datab
 - The organization UUID in the URL selects a requested scope; it does not authorize access. The database function `platform.establish_request_context` validates the OIDC subject, active user, active organization and active membership before setting transaction-local tenant context.
 - Authorization is checked server-side using `platform.has_permission`.
 - The API cannot create journal entries, approve/post journals, release payments or submit tax declarations.
-- Uploads remain quarantined. This API does not claim to scan malware. Do not mark documents accepted until a scanner and review workflow are implemented and tested.
+- Customer-managed links remain `pending_review`; Accountant OS does not fetch, scan, preview, copy or store the referenced file. The accountant must verify provider permissions and access outside the API.
 - R2 objects are private. Clients never receive storage credentials or direct storage access.
 - XML files containing DTD/ENTITY declarations are rejected to mitigate XXE.
 - Errors do not expose database diagnostics or stack traces.
