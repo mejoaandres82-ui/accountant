@@ -390,12 +390,13 @@ function renderClientTasks(): void {
 async function onReviewClientTask(taskId: string, decision: "accept" | "request_correction"): Promise<void> {
   let note: string | undefined;
   if (decision === "request_correction") {
-    note = window.prompt("Explica qué debe corregir el cliente:");
-    if (note === null) return;
-    if (note.trim().length < 5) {
+    const correctionNote = window.prompt("Explica qué debe corregir el cliente:");
+    if (correctionNote === null) return;
+    if (correctionNote.trim().length < 5) {
       setMessage("La observación debe explicar qué falta o qué debe corregirse (mínimo 5 caracteres).", "error");
       return;
     }
+    note = correctionNote.trim();
   }
   try {
     await reviewClientTask(accessToken, activeOrganizationId, taskId, decision, note);
