@@ -160,7 +160,7 @@ export async function ingestNodaltraAgroEvent(
     "agro.input_purchase": "purchase",
     "agro.loss_recorded": "inventory_loss",
     "agro.marketplace_settlement_issued": "sale",
-    "agro.marketplace_payment_confirmed": "customer_receipt"
+    "agro.marketplace_payment_confirmed": "purchase"
   } as const;
 
   try {
