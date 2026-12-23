@@ -7,7 +7,9 @@
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "deploy": "wrangler deploy"
+    "deploy:preflight": "node scripts/deploy-preflight.mjs",
+    "deploy:dry-run": "npm run deploy:preflight && wrangler deploy --dry-run",
+    "deploy": "npm run deploy:preflight && bash scripts/apply-migrations.sh && wrangler deploy"
   },
   "dependencies": {
     "jose": "^6.1.0",

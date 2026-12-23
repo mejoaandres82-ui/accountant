@@ -1,25 +1,41 @@
 # NODALTRA Accounting OS
 
-**Estado:** especificación en etapa pre-implementación. El repositorio no contiene todavía una aplicación contable completa ejecutable ni una operación productiva certificada.
+**Estado:** foundation técnico ejecutable en GitHub; todavía no es un producto contable completo ni está habilitado para producción.
 
-## Fuentes canónicas
+## Qué funciona en el repositorio
 
-- specification/v4/: baseline vigente de arquitectura, diseño, contratos y migraciones incorporados.
-- specification/assurance/: contratos estrictos, invariantes, pruebas y criterios de aceptación.
-- specification/trust-integrity/: seguridad, privacidad, exactitud financiera, respuesta a incidentes y confianza del cliente.
-- history/v2/ y history/v3/: blueprints históricos; no implementar directamente desde ellos.
+- API Cloudflare Worker con autenticación OIDC/JWKS, contexto de organización y autorización basada en membresía/permisos.
+- Descubrimiento de membresías y entidades legales.
+- Recepción de documentos en cuarentena privada R2, con validación de firma/tipo, límite de tamaño, hash, idempotencia, auditoría y outbox.
+- Migraciones PostgreSQL 0001–0006, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
+- Pruebas PostgreSQL 17 de migraciones, esquema, RLS, aislamiento entre tenants y auditoría append-only.
+- Pruebas unitarias y typecheck de la API.
+- Workflow de despliegue manual protegido por preflight de base dedicada, Hyperdrive, R2 y OIDC.
 
-## Regla de desarrollo
+## Qué no está terminado
 
-Todo cambio debe estar ligado a un requisito, contrato de módulo/datos/lógica, control, prueba y evidencia. Un PASS estático no equivale a prueba runtime ni a autorización de producción.
+No se ha implementado todavía el producto completo de 28 módulos, el portal del cliente/contador, la contabilización/asientos, cierres, impuestos, nómina, conectores SAT/CFDI/bancos/IMSS ni el flujo de aceptación documental con antivirus. Los documentos recibidos permanecen en cuarentena. No usar con expedientes reales ni ofrecer como contabilidad automatizada hasta cerrar las puertas de lanzamiento.
 
-## Estado de importación
+## Fuentes y especificaciones
 
-Consulta specification/IMPORT_STATUS.md para distinguir archivos efectivamente incorporados de materiales que siguen en los paquetes ZIP fuente y necesitan importación íntegra.
+- `specification/v4/`: especificación de trabajo y migraciones incorporadas.
+- `specification/assurance/`: invariantes, verificación y puertas de release.
+- `specification/trust-integrity/`: controles, privacidad, exactitud financiera y recuperación.
+- `history/v2/` y `history/v3/`: historia de especificaciones.
+- `specification/IMPORT_STATUS.md`: estado de importación íntegra de los paquetes fuente originales.
 
-## Prohibiciones de release
+## Ejecutar verificaciones locales
 
-- No utilizar datos reales de clientes antes de superar aislamiento multiempresa, permisos, cifrado, backup/restore y pruebas de seguridad.
-- No contabilizar sin evidencia, reglas aplicables, autorizaciones e invariantes.
-- No permitir que IA sea autoridad normativa, aprobador legal ni calculadora final.
-- No declarar SOC, ISO u otra certificación antes de la evaluación formal correspondiente.
+Desde `apps/api/`:
+
+```bash
+npm install
+npm run typecheck
+npm test
+```
+
+En PostgreSQL 17, consulta el workflow `.github/workflows/postgres-migrations.yml` para la secuencia ordenada y pruebas de aislamiento.
+
+## Despliegue controlado
+
+Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de producción es manual; necesita un PostgreSQL dedicado vacío, Hyperdrive dedicado, bucket R2 privado y un proveedor OIDC real. No reutilizar la base de otro Worker. CI verde no equivale a certificación contable ni autorización de producción.

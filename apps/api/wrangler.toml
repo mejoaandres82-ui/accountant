@@ -4,12 +4,13 @@ compatibility_date = "2026-12-17"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
-# Replace the placeholder with the real Cloudflare Hyperdrive ID before deployment.
+# Rendered by scripts/deploy-preflight.mjs from the protected GitHub
+# production environment. Never reuse the shared nodaltra-postgres binding.
 [[hyperdrive]]
 binding = "HYPERDRIVE"
-id = "00000000000000000000000000000000"
+id = "__ACCOUNTING_HYPERDRIVE_ID__"
 
-# Create these private buckets before deployment.
+# Private document quarantine only. Do not enable public access.
 [[r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "nodaltra-accounting-documents"
@@ -17,3 +18,20 @@ preview_bucket_name = "nodaltra-accounting-documents-preview"
 
 [vars]
 MAX_DOCUMENT_BYTES = "10485760"
+OIDC_ISSUER = "__OIDC_ISSUER__"
+OIDC_AUDIENCE = "__OIDC_AUDIENCE__"
+OIDC_JWKS_URL = "__OIDC_JWKS_URL__"
+CORS_ORIGINS = "__CORS_ORIGINS__"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
