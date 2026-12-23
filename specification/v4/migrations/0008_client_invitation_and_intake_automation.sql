@@ -343,14 +343,17 @@ BEGIN
 
   -- Assign tasks while the invitation is still pending: the token-scoped RLS
   -- policy permits this one exact redemption transaction and nothing else.
-  UPDATE practice.client_request_tasks
+  UPDATE practice.client_request_tasks AS task
      SET assigned_client_user_id=v_user_id,updated_at=now()
-   WHERE invitation_id=v_invite.id AND organization_id=v_invite.organization_id
-     AND assigned_client_user_id IS NULL;
+   WHERE task.invitation_id=v_invite.id
+     AND task.organization_id=v_invite.organization_id
+     AND task.assigned_client_user_id IS NULL;
 
-  UPDATE practice.client_access_invitations
+  UPDATE practice.client_access_invitations AS invitation
      SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
-   WHERE id=v_invite.id AND organization_id=v_invite.organization_id AND status='pending';
+   WHERE invitation.id=v_invite.id
+     AND invitation.organization_id=v_invite.organization_id
+     AND invitation.status='pending';
 
   -- Keep membership creation, invitation consumption and event delivery intent atomic.
   INSERT INTO audit.audit_events
