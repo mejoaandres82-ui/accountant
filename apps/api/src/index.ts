@@ -651,7 +651,11 @@ async function dispatchScheduledNotifications(env: Env): Promise<void> {
     "SELECT * FROM platform.dispatch_due_client_notifications($1::integer)",
     [250]
   );
-  const counts = rows[0] ?? {};
+  const counts = (rows[0] ?? {}) as {
+    client_notifications_created?: number | string;
+    staff_escalations_created?: number | string;
+    review_reminders_created?: number | string;
+  };
   // Log counts only. No customer names, emails, task titles or document URLs are logged.
   console.log("client_notification_dispatch", JSON.stringify({
     clientNotificationsCreated: Number(counts.client_notifications_created ?? 0),
