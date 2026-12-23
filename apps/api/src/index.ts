@@ -2,6 +2,7 @@ import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
 import { errorResponse, HttpError } from "./errors";
 import { validateDocument } from "./document-validation";
+import { parseDocumentListQuery } from "./document-query";
 import type { Env } from "./types";
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
@@ -87,6 +88,142 @@ async function listLegalEntities(request: Request, env: Env, orgId: string): Pro
     );
   });
   return json({ organizationId, legalEntities: entities });
+}
+
+async function listDocuments(request: Request, env: Env, orgId: string, traceId: string): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const query = parseDocumentListQuery(new URL(request.url));
+
+  const rows = await getDb(env).begin(async (tx) => {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+
+    const permissions = await tx.unsafe(
+      "SELECT platform.has_permission('document.read') AS can_read_all, platform.has_permission('document.read_own') AS can_read_own"
+    );
+    const canReadAll = permissions[0]?.can_read_all === true;
+    const canReadOwn = permissions[0]?.can_read_own === true;
+    if (!canReadAll && !canReadOwn) {
+      throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to view documents.");
+    }
+
+    return tx.unsafe(
+      `SELECT id,legal_entity_id,document_type,source_type,mime_type,file_size_bytes,sha256,
+              received_at,document_date,status,metadata->>'originalFilename' AS original_filename,created_at
+         FROM documents.documents
+        WHERE organization_id=$1::uuid
+          AND ($2::text IS NULL OR status=$2)
+          AND ($3::text IS NULL OR document_type=$3)
+          AND ($4::uuid IS NULL OR legal_entity_id=$4::uuid)
+          AND ($5::boolean OR metadata->>'uploadedByUserId'=$6::text)
+          AND ($7::timestamptz IS NULL OR (created_at,id)<($7::timestamptz,$8::uuid))
+        ORDER BY created_at DESC,id DESC
+        LIMIT $9`,
+      [
+        organizationId,
+        query.status,
+        query.documentType,
+        query.legalEntityId,
+        canReadAll,
+        String(ctx.user_id),
+        query.beforeCreatedAt,
+        query.beforeId,
+        query.limit + 1
+      ]
+    );
+  });
+
+  const hasMore = rows.length > query.limit;
+  const page = hasMore ? rows.slice(0, query.limit) : rows;
+  const documents = page.map((row) => ({
+    id: row.id,
+    legalEntityId: row.legal_entity_id,
+    documentType: row.document_type,
+    sourceType: row.source_type,
+    mimeType: row.mime_type,
+    byteLength: Number(row.file_size_bytes),
+    sha256: String(row.sha256).trim(),
+    receivedAt: row.received_at,
+    documentDate: row.document_date,
+    status: row.status,
+    originalFilename: row.original_filename ?? null,
+    createdAt: row.created_at
+  }));
+
+  const last = page.length ? page[page.length - 1] : null;
+  const lastCreatedAt = last
+    ? (last.created_at instanceof Date ? last.created_at.toISOString() : new Date(String(last.created_at)).toISOString())
+    : null;
+  const nextCursor = hasMore && last && lastCreatedAt
+    ? `${lastCreatedAt}|${last.id}`
+    : null;
+
+  return json({
+    organizationId,
+    documents,
+    pagination: { limit: query.limit, hasMore, nextCursor },
+    traceId
+  });
+}
+
+async function getDocument(request: Request, env: Env, orgId: string, documentIdRaw: string, traceId: string): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const documentId = assertUuid(documentIdRaw);
+
+  const document = await getDb(env).begin(async (tx) => {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+
+    const permissions = await tx.unsafe(
+      "SELECT platform.has_permission('document.read') AS can_read_all, platform.has_permission('document.read_own') AS can_read_own"
+    );
+    const canReadAll = permissions[0]?.can_read_all === true;
+    const canReadOwn = permissions[0]?.can_read_own === true;
+    if (!canReadAll && !canReadOwn) {
+      throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to view documents.");
+    }
+
+    const rows = await tx.unsafe(
+      `SELECT id,legal_entity_id,document_type,source_type,mime_type,file_size_bytes,sha256,
+              received_at,document_date,status,metadata->>'originalFilename' AS original_filename,
+              metadata->>'scanStatus' AS scan_status,created_at
+         FROM documents.documents
+        WHERE organization_id=$1::uuid AND id=$2::uuid
+          AND ($3::boolean OR metadata->>'uploadedByUserId'=$4::text)`,
+      [organizationId, documentId, canReadAll, String(ctx.user_id)]
+    );
+    return rows[0] ?? null;
+  });
+
+  if (!document) throw new HttpError(404, "DOCUMENT_NOT_FOUND", "The document was not found.");
+  return json({
+    document: {
+      id: document.id,
+      legalEntityId: document.legal_entity_id,
+      documentType: document.document_type,
+      sourceType: document.source_type,
+      mimeType: document.mime_type,
+      byteLength: Number(document.file_size_bytes),
+      sha256: String(document.sha256).trim(),
+      receivedAt: document.received_at,
+      documentDate: document.document_date,
+      status: document.status,
+      originalFilename: document.original_filename ?? null,
+      scanStatus: document.scan_status ?? "pending",
+      createdAt: document.created_at
+    },
+    traceId
+  });
 }
 
 async function uploadDocument(request: Request, env: Env, orgId: string, traceId: string): Promise<Response> {
@@ -262,6 +399,12 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
 
   const entityMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/legal-entities$/);
   if (request.method === "GET" && entityMatch) return listLegalEntities(request, env, entityMatch[1]!);
+
+  const documentsListMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/documents$"));
+  if (request.method === "GET" && documentsListMatch) return listDocuments(request, env, documentsListMatch[1]!, traceId);
+
+  const documentDetailMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/documents/([^/]+)$"));
+  if (request.method === "GET" && documentDetailMatch) return getDocument(request, env, documentDetailMatch[1]!, documentDetailMatch[2]!, traceId);
 
   const uploadMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/documents$/);
   if (request.method === "POST" && uploadMatch) return uploadDocument(request, env, uploadMatch[1]!, traceId);
