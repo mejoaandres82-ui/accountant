@@ -1,36 +1,14 @@
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
 import { errorResponse, HttpError } from "./errors";
-import { validateDocument } from "./document-validation";
 import { parseDocumentListQuery } from "./document-query";
+import { parseExternalDocumentReference } from "./external-document-reference";
 import type { Env } from "./types";
 
-const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
-
-function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-}
-
-function allowedOrigins(env: Env): Set<string> {
-  return new Set((env.CORS_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
-}
-
-function maxDocumentBytes(env: Env): number {
-  const configured = Number(env.MAX_DOCUMENT_BYTES ?? DEFAULT_MAX_BYTES);
-  if (!Number.isSafeInteger(configured) || configured < 1024 || configured > 50 * 1024 * 1024) {
-    throw new HttpError(503, "INVALID_UPLOAD_LIMIT", "The document upload limit is not configured correctly.");
-  }
-  return configured;
-}
-
-async function hashRequest(payload: { fileHash: string; legalEntityId: string | null; documentType: string }): Promise<string> {
-  const canonical = JSON.stringify({
-    fileHash: payload.fileHash,
-    legalEntityId: payload.legalEntityId,
-    documentType: payload.documentType
-  });
+async function hashCanonicalValue(value: unknown): Promise<string> {
+  const canonical = JSON.stringify(value);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
-  return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function withSecurityHeaders(response: Response, request: Request, env: Env): Response {
@@ -114,13 +92,28 @@ async function listDocuments(request: Request, env: Env, orgId: string, traceId:
 
     return tx.unsafe(
       `SELECT id,legal_entity_id,document_type,source_type,mime_type,file_size_bytes,sha256,
-              received_at,document_date,status,metadata->>'originalFilename' AS original_filename,created_at
-         FROM documents.documents
+              received_at,document_date,status,original_filename,created_at,source_provider,storage_mode
+         FROM (
+           SELECT d.id,d.organization_id,d.legal_entity_id,d.document_type,d.source_type,d.mime_type,
+                  d.file_size_bytes,d.sha256,d.received_at,d.document_date,d.status,
+                  d.metadata->>'originalFilename' AS original_filename,d.created_at,
+                  NULL::text AS source_provider,'platform_storage'::text AS storage_mode,
+                  d.metadata->>'uploadedByUserId' AS submitted_by_user_id
+             FROM documents.documents d
+           UNION ALL
+           SELECT r.id,r.organization_id,r.legal_entity_id,r.document_type,
+                  'external_reference'::text AS source_type,'application/external-link'::text AS mime_type,
+                  0::bigint AS file_size_bytes,NULL::text AS sha256,r.created_at AS received_at,
+                  NULL::date AS document_date,r.status,r.display_name AS original_filename,r.created_at,
+                  r.source_provider,'customer_managed'::text AS storage_mode,
+                  r.submitted_by_user_id::text AS submitted_by_user_id
+             FROM documents.external_references r
+         ) AS workbench
         WHERE organization_id=$1::uuid
           AND ($2::text IS NULL OR status=$2)
           AND ($3::text IS NULL OR document_type=$3)
           AND ($4::uuid IS NULL OR legal_entity_id=$4::uuid)
-          AND ($5::boolean OR metadata->>'uploadedByUserId'=$6::text)
+          AND ($5::boolean OR submitted_by_user_id=$6::text)
           AND ($7::timestamptz IS NULL OR (created_at,id)<($7::timestamptz,$8::uuid))
         ORDER BY created_at DESC,id DESC
         LIMIT $9`,
@@ -145,9 +138,11 @@ async function listDocuments(request: Request, env: Env, orgId: string, traceId:
     legalEntityId: row.legal_entity_id,
     documentType: row.document_type,
     sourceType: row.source_type,
+    sourceProvider: row.source_provider ?? null,
+    storageMode: row.storage_mode,
     mimeType: row.mime_type,
     byteLength: Number(row.file_size_bytes),
-    sha256: String(row.sha256).trim(),
+    sha256: row.sha256 ? String(row.sha256).trim() : null,
     receivedAt: row.received_at,
     documentDate: row.document_date,
     status: row.status,
@@ -195,11 +190,27 @@ async function getDocument(request: Request, env: Env, orgId: string, documentId
 
     const rows = await tx.unsafe(
       `SELECT id,legal_entity_id,document_type,source_type,mime_type,file_size_bytes,sha256,
-              received_at,document_date,status,metadata->>'originalFilename' AS original_filename,
-              metadata->>'scanStatus' AS scan_status,created_at
-         FROM documents.documents
+              received_at,document_date,status,original_filename,created_at,source_provider,
+              storage_mode,source_url,scan_status
+         FROM (
+           SELECT d.id,d.organization_id,d.legal_entity_id,d.document_type,d.source_type,d.mime_type,
+                  d.file_size_bytes,d.sha256,d.received_at,d.document_date,d.status,
+                  d.metadata->>'originalFilename' AS original_filename,d.created_at,
+                  NULL::text AS source_provider,'platform_storage'::text AS storage_mode,
+                  NULL::text AS source_url,'pending'::text AS scan_status,
+                  d.metadata->>'uploadedByUserId' AS submitted_by_user_id
+             FROM documents.documents d
+           UNION ALL
+           SELECT r.id,r.organization_id,r.legal_entity_id,r.document_type,
+                  'external_reference'::text AS source_type,'application/external-link'::text AS mime_type,
+                  0::bigint AS file_size_bytes,NULL::text AS sha256,r.created_at AS received_at,
+                  NULL::date AS document_date,r.status,r.display_name AS original_filename,r.created_at,
+                  r.source_provider,'customer_managed'::text AS storage_mode,r.source_url,
+                  'not_applicable'::text AS scan_status,r.submitted_by_user_id::text AS submitted_by_user_id
+             FROM documents.external_references r
+         ) AS workbench
         WHERE organization_id=$1::uuid AND id=$2::uuid
-          AND ($3::boolean OR metadata->>'uploadedByUserId'=$4::text)`,
+          AND ($3::boolean OR submitted_by_user_id=$4::text)`,
       [organizationId, documentId, canReadAll, String(ctx.user_id)]
     );
     return rows[0] ?? null;
@@ -212,167 +223,130 @@ async function getDocument(request: Request, env: Env, orgId: string, documentId
       legalEntityId: document.legal_entity_id,
       documentType: document.document_type,
       sourceType: document.source_type,
+      sourceProvider: document.source_provider ?? null,
+      storageMode: document.storage_mode,
       mimeType: document.mime_type,
       byteLength: Number(document.file_size_bytes),
-      sha256: String(document.sha256).trim(),
+      sha256: document.sha256 ? String(document.sha256).trim() : null,
       receivedAt: document.received_at,
       documentDate: document.document_date,
       status: document.status,
       originalFilename: document.original_filename ?? null,
-      scanStatus: document.scan_status ?? "pending",
+      scanStatus: document.scan_status,
+      sourceUrl: document.source_url ?? null,
       createdAt: document.created_at
     },
     traceId
   });
 }
 
-async function uploadDocument(request: Request, env: Env, orgId: string, traceId: string): Promise<Response> {
+async function registerDocumentReference(request: Request, env: Env, orgId: string, traceId: string): Promise<Response> {
   const auth = await authenticate(request, env);
   const organizationId = assertUuid(orgId);
-  if (!env.DOCUMENTS) throw new HttpError(503, "DOCUMENT_STORAGE_NOT_CONFIGURED", "Document storage is not configured.");
-
-  const maxBytes = maxDocumentBytes(env);
-  const contentLengthHeader = request.headers.get("content-length");
-  if (!contentLengthHeader) {
-    throw new HttpError(411, "CONTENT_LENGTH_REQUIRED", "Content-Length is required for document uploads.");
-  }
-  const contentLength = Number(contentLengthHeader);
-  if (!Number.isSafeInteger(contentLength) || contentLength < 1 || contentLength > maxBytes + 128 * 1024) {
-    throw new HttpError(413, "DOCUMENT_SIZE_NOT_ALLOWED", "The request exceeds the upload limit.");
-  }
-
   const idempotencyKey = request.headers.get("idempotency-key")?.trim();
   if (!idempotencyKey || !/^[a-zA-Z0-9._:-]{16,128}$/.test(idempotencyKey)) {
     throw new HttpError(400, "IDEMPOTENCY_KEY_REQUIRED", "A valid Idempotency-Key header is required.");
   }
 
-  const form = await request.formData();
-  const file = form.get("file");
-  if (!(file instanceof File)) throw new HttpError(400, "DOCUMENT_REQUIRED", "A file field is required.");
-  const validated = await validateDocument(file, maxBytes);
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required.");
+  }
+  const reference = parseExternalDocumentReference(body);
+  const requestHash = await hashCanonicalValue(reference);
+  const documentId = crypto.randomUUID();
 
-  const legalEntityRaw = form.get("legalEntityId");
-  const legalEntityId = typeof legalEntityRaw === "string" && legalEntityRaw ? assertUuid(legalEntityRaw) : null;
-  const typeRaw = form.get("documentType");
-  const acceptedTypes = new Set(["unclassified", "invoice", "receipt", "bank_statement", "payroll_support", "contract", "other"]);
-  const documentType = typeof typeRaw === "string" && acceptedTypes.has(typeRaw) ? typeRaw : "unclassified";
-  const requestHash = await hashRequest({
-    fileHash: validated.sha256,
-    legalEntityId,
-    documentType
-  });
-  const db = getDb(env);
-
-  const existing = await db.begin(async (tx) => {
+  const result = await getDb(env).begin(async (tx) => {
     const contextRows = await tx.unsafe(
       "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
       [organizationId, auth.subject]
     );
     const ctx = contextRows[0];
     if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
-    const permission = await tx.unsafe("SELECT platform.has_permission('document.create') AS allowed");
-    if (permission[0]?.allowed !== true) throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to upload documents.");
 
-    if (legalEntityId) {
+    const permission = await tx.unsafe("SELECT platform.has_permission('document.create') AS allowed");
+    if (permission[0]?.allowed !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to register document references.");
+    }
+
+    if (reference.legalEntityId) {
       const entity = await tx.unsafe(
         "SELECT id FROM tenancy.legal_entities WHERE organization_id=$1::uuid AND id=$2::uuid",
-        [organizationId, legalEntityId]
+        [organizationId, reference.legalEntityId]
       );
       if (!entity.length) throw new HttpError(404, "LEGAL_ENTITY_NOT_FOUND", "The legal entity was not found in this organization.");
     }
 
-    const rows = await tx.unsafe(
-      "SELECT request_hash,resource_id FROM security.idempotency_records WHERE organization_id=$1::uuid AND actor_user_id=$2::uuid AND scope_key='document.upload' AND idempotency_key=$3",
+    const existing = await tx.unsafe(
+      "SELECT id,request_hash FROM documents.external_references WHERE organization_id=$1::uuid AND submitted_by_user_id=$2::uuid AND idempotency_key=$3",
       [organizationId, ctx.user_id, idempotencyKey]
     );
-    return rows[0] ?? null;
-  });
-
-  if (existing) {
-    if (String(existing.request_hash).trim() !== requestHash) {
-      throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key was already used for a different document.");
-    }
-    return json({ documentId: existing.resource_id, status: "quarantined", idempotentReplay: true });
-  }
-
-  const documentId = crypto.randomUUID();
-  const storageKey = "tenant/" + organizationId + "/documents/" + documentId + "/" + validated.sha256 + "." + validated.extension;
-
-  await env.DOCUMENTS.put(storageKey, validated.bytes, {
-    httpMetadata: { contentType: validated.mimeType, cacheControl: "private, no-store" },
-    customMetadata: { organizationId, sha256: validated.sha256, scanStatus: "pending", uploadedBy: auth.subject }
-  });
-
-  let replay: string | null = null;
-  try {
-    await db.begin(async (tx) => {
-      const contextRows = await tx.unsafe(
-        "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
-        [organizationId, auth.subject]
-      );
-      const ctx = contextRows[0];
-      if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
-      const permission = await tx.unsafe("SELECT platform.has_permission('document.create') AS allowed");
-      if (permission[0]?.allowed !== true) throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to upload documents.");
-
-      const reservation = await tx.unsafe(
-        "INSERT INTO security.idempotency_records (organization_id,actor_user_id,scope_key,idempotency_key,request_hash,resource_type,resource_id,response_status) VALUES ($1::uuid,$2::uuid,'document.upload',$3,$4,'document',$5::uuid,201) ON CONFLICT (organization_id,scope_key,idempotency_key) DO NOTHING RETURNING id",
-        [organizationId, ctx.user_id, idempotencyKey, requestHash, documentId]
-      );
-
-      if (!reservation.length) {
-        const prior = await tx.unsafe(
-          "SELECT actor_user_id,request_hash,resource_id FROM security.idempotency_records WHERE organization_id=$1::uuid AND scope_key='document.upload' AND idempotency_key=$2",
-          [organizationId, idempotencyKey]
-        );
-        const priorRow = prior[0];
-        if (!priorRow || String(priorRow.actor_user_id) !== String(ctx.user_id) || String(priorRow.request_hash).trim() !== requestHash || !priorRow.resource_id) {
-          throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key conflicts with another request.");
-        }
-        replay = String(priorRow.resource_id);
-        return;
+    if (existing.length) {
+      if (String(existing[0]!.request_hash).trim() !== requestHash) {
+        throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key was already used for a different reference.");
       }
+      return { id: existing[0]!.id, replay: true };
+    }
 
-      await tx.unsafe(
-        "INSERT INTO documents.documents (id,organization_id,legal_entity_id,document_type,source_type,storage_key,mime_type,file_size_bytes,sha256,received_at,document_date,status,uploaded_by_participant_id,metadata,created_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,'participant_upload',$5,$6,$7,$8,now(),NULL,'quarantined',NULL,$9::jsonb,now())",
-        [documentId, organizationId, legalEntityId, documentType, storageKey, validated.mimeType, validated.bytes.length, validated.sha256,
-          JSON.stringify({ originalFilename: validated.safeName, scanStatus: "pending", uploadedByUserId: ctx.user_id })]
+    const inserted = await tx.unsafe(
+      "INSERT INTO documents.external_references (id,organization_id,legal_entity_id,document_type,source_provider,source_url,display_name,status,submitted_by_user_id,idempotency_key,request_hash) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,'pending_review',$8::uuid,$9,$10) ON CONFLICT (organization_id,submitted_by_user_id,idempotency_key) DO NOTHING RETURNING id",
+      [documentId, organizationId, reference.legalEntityId, reference.documentType, reference.sourceProvider,
+        reference.sourceUrl, reference.displayName, ctx.user_id, idempotencyKey, requestHash]
+    );
+
+    let savedId = inserted[0]?.id;
+    let replay = false;
+    if (!savedId) {
+      const prior = await tx.unsafe(
+        "SELECT id,request_hash FROM documents.external_references WHERE organization_id=$1::uuid AND submitted_by_user_id=$2::uuid AND idempotency_key=$3",
+        [organizationId, ctx.user_id, idempotencyKey]
       );
+      if (!prior.length || String(prior[0]!.request_hash).trim() !== requestHash) {
+        throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key conflicts with another reference.");
+      }
+      savedId = prior[0]!.id;
+      replay = true;
+    }
 
+    if (!replay) {
       await tx.unsafe(
-        "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,after_hash,trace_id,metadata) VALUES ($1::uuid,'user',$2,'document.uploaded_to_quarantine','document',$3::uuid,$4,$5::uuid,$6::jsonb)",
-        [organizationId, String(ctx.user_id), documentId, validated.sha256, traceId,
-          JSON.stringify({ storageKey, mimeType: validated.mimeType, byteLength: validated.bytes.length })]
+        "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,after_hash,trace_id,metadata) VALUES ($1::uuid,'user',$2,'document.external_reference_registered','document_reference',$3::uuid,$4,$5::uuid,$6::jsonb)",
+        [organizationId, String(ctx.user_id), documentId, requestHash, traceId,
+          JSON.stringify({ sourceProvider: reference.sourceProvider, documentType: reference.documentType, displayName: reference.displayName })]
       );
-
       await tx.unsafe(
-        "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) VALUES ($1::uuid,'document',$2::uuid,'document.scan.requested',$3::jsonb,now(),0)",
-        [organizationId, documentId, JSON.stringify({ documentId, storageKey, sha256: validated.sha256, mimeType: validated.mimeType })]
+        "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) VALUES ($1::uuid,'document_reference',$2::uuid,'document.reference.registered',$3::jsonb,now(),0)",
+        [organizationId, documentId, JSON.stringify({ documentId, sourceProvider: reference.sourceProvider, documentType: reference.documentType, displayName: reference.displayName })]
       );
-
       await tx.unsafe(
-        "INSERT INTO security.events (organization_id,actor_type,actor_id,event_type,severity,outcome,object_ref,trace_id,metadata) VALUES ($1::uuid,'user',$2,'DOCUMENT_UPLOADED','INFO','SUCCESS',$3,$4::uuid,$5::jsonb)",
-        [organizationId, String(ctx.user_id), documentId, traceId, JSON.stringify({ sha256: validated.sha256, status: "quarantined" })]
+        "INSERT INTO security.events (organization_id,actor_type,actor_id,event_type,severity,outcome,object_ref,trace_id,metadata) VALUES ($1::uuid,'user',$2,'DOCUMENT_REFERENCE_REGISTERED','INFO','SUCCESS',$3,$4::uuid,$5::jsonb)",
+        [organizationId, String(ctx.user_id), documentId, traceId,
+          JSON.stringify({ sourceProvider: reference.sourceProvider, documentType: reference.documentType })]
       );
-    });
-  } catch (error) {
-    await env.DOCUMENTS.delete(storageKey);
-    throw error;
-  }
+    }
 
-  if (replay) {
-    await env.DOCUMENTS.delete(storageKey);
-    return json({ documentId: replay, status: "quarantined", idempotentReplay: true });
-  }
+    return { id: savedId, replay };
+  });
 
   return json({
-    documentId,
-    status: "quarantined",
-    sha256: validated.sha256,
-    mimeType: validated.mimeType,
-    byteLength: validated.bytes.length,
-    message: "The document is in quarantine and is not yet accepted for accounting."
-  }, 201);
+    documentId: result.id,
+    status: "pending_review",
+    sourceType: "external_reference",
+    storageMode: "customer_managed",
+    sourceProvider: reference.sourceProvider,
+    idempotentReplay: result.replay,
+    message: "Reference registered. The file remains in your own storage; Accountant OS has not copied or scanned it."
+  }, result.replay ? 200 : 201);
+}
+
+async function binaryUploadDisabled(): Promise<Response> {
+  throw new HttpError(
+    410,
+    "BINARY_UPLOAD_DISABLED",
+    "Binary uploads are disabled while NODALTRA has no document-storage budget. Register a private customer-managed document link instead."
+  );
 }
 
 async function route(request: Request, env: Env, traceId: string): Promise<Response> {
@@ -406,8 +380,11 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const documentDetailMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/documents/([^/]+)$"));
   if (request.method === "GET" && documentDetailMatch) return getDocument(request, env, documentDetailMatch[1]!, documentDetailMatch[2]!, traceId);
 
+  const referenceMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/document-references$/);
+  if (request.method === "POST" && referenceMatch) return registerDocumentReference(request, env, referenceMatch[1]!, traceId);
+
   const uploadMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/documents$/);
-  if (request.method === "POST" && uploadMatch) return uploadDocument(request, env, uploadMatch[1]!, traceId);
+  if (request.method === "POST" && uploadMatch) return binaryUploadDisabled();
 
   throw new HttpError(404, "ROUTE_NOT_FOUND", "The requested route does not exist.");
 }
