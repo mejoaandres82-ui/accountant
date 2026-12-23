@@ -10,11 +10,7 @@ workers_dev = true
 binding = "HYPERDRIVE"
 id = "__ACCOUNTING_HYPERDRIVE_ID__"
 
-# Private document quarantine only. Do not enable public access.
-[[r2_buckets]]
-binding = "DOCUMENTS"
-bucket_name = "nodaltra-accounting-documents"
-preview_bucket_name = "nodaltra-accounting-documents-preview"
+# No object-storage binding is required for the first customer-managed reference workflow.
 
 [vars]
 MAX_DOCUMENT_BYTES = "10485760"
