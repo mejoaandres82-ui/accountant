@@ -704,7 +704,7 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return ingestNodaltraAgroEvent(request, env, traceId);
   }
 
-  const agroIntegrationMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/integrations\\/nodaltra-agro$/);
+  const agroIntegrationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/integrations\/nodaltra-agro$/);
   if (request.method === "GET" && agroIntegrationMatch) {
     return listNodaltraAgroConnections(request, env, agroIntegrationMatch[1]!);
   }
@@ -712,7 +712,7 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return createNodaltraAgroConnection(request, env, agroIntegrationMatch[1]!, traceId);
   }
 
-  const agroIntegrationRevokeMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/integrations\\/nodaltra-agro\\/revoke$/);
+  const agroIntegrationRevokeMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/integrations\/nodaltra-agro\/revoke$/);
   if (request.method === "POST" && agroIntegrationRevokeMatch) {
     return revokeNodaltraAgroConnection(request, env, agroIntegrationRevokeMatch[1]!, traceId);
   }
