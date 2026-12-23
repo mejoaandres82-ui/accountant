@@ -1,0 +1,19 @@
+name = "nodaltra-accounting-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-17"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# Replace the placeholder with the real Cloudflare Hyperdrive ID before deployment.
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "00000000000000000000000000000000"
+
+# Create these private buckets before deployment.
+[[r2_buckets]]
+binding = "DOCUMENTS"
+bucket_name = "nodaltra-accounting-documents"
+preview_bucket_name = "nodaltra-accounting-documents-preview"
+
+[vars]
+MAX_DOCUMENT_BYTES = "10485760"

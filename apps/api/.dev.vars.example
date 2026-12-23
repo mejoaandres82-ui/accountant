@@ -1,0 +1,4 @@
+OIDC_ISSUER=https://identity.example.com/
+OIDC_AUDIENCE=nodaltra-accounting-api
+OIDC_JWKS_URL=https://identity.example.com/.well-known/jwks.json
+CORS_ORIGINS=http://localhost:3000
