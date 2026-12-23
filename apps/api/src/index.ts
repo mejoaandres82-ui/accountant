@@ -14,7 +14,8 @@ import {
   createNodaltraAgroConnection,
   ingestNodaltraAgroEvent,
   listNodaltraAgroConnections,
-  revokeNodaltraAgroConnection
+  revokeNodaltraAgroConnection,
+  verifyNodaltraAgroConnectionToken
 } from "./nodaltra-agro-api";
 import type { Env } from "./types";
 
@@ -700,6 +701,10 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return json({ status: "ready", dependencies: { database: "reachable" }, traceId });
   }
   if (request.method === "GET" && url.pathname === "/api/v1/me") return getMemberships(request, env);
+  if (request.method === "GET" && url.pathname === "/api/v1/integrations/nodaltra-agro/status") {
+    return verifyNodaltraAgroConnectionToken(request, env, traceId);
+  }
+
   if (request.method === "POST" && url.pathname === "/api/v1/integrations/nodaltra-agro/events") {
     return ingestNodaltraAgroEvent(request, env, traceId);
   }
