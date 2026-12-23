@@ -34,3 +34,4 @@ jobs:
         run: |
           node --check scripts/deploy-preflight.mjs
           bash -n scripts/apply-migrations.sh
+          bash -n scripts/bootstrap-runtime-role.sh
