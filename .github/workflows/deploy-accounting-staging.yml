@@ -85,6 +85,12 @@ jobs:
         run: bash scripts/bootstrap-runtime-role.sh
       - name: Assert staging schema and RLS coverage
         run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/schema-assertions.sql
+      - name: Verify client onboarding and task isolation against staging
+        run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/client-automation-assertions.sql
+      - name: Verify notification dispatch and recipient isolation against staging
+        run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/notification-dispatch.sql
+      - name: Verify tenant isolation and append-only audit against staging
+        run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/tenant-isolation.sql
       - name: Deploy isolated staging API Worker
         run: npx wrangler deploy --config wrangler.staging.toml
       - name: Verify API liveness and database readiness
