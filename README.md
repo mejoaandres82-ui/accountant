@@ -15,7 +15,7 @@
 
 ## Qué no está terminado
 
-El portal actual es una primera superficie documental, no el sistema contable completo. Faltan la provisión de usuarios/organizaciones, aceptación documental tras antivirus, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad, base dedicada, Hyperdrive, R2 y hosting de producción aún no están conectados. Los documentos recibidos permanecen en cuarentena. No usar con expedientes reales ni ofrecer como contabilidad automatizada hasta cerrar las puertas de lanzamiento.
+El portal actual es una primera superficie documental, no el sistema contable completo. Faltan la provisión de usuarios/organizaciones, aceptación documental tras antivirus, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad, base dedicada, Hyperdrive, R2 y hosting de producción aún no están conectados. Los documentos recibidos permanecen en cuarentena. El primer modo operativo no requiere R2: el cliente conserva los archivos en su proveedor y Accountant OS registra únicamente referencias y metadatos. No usar enlaces públicos ni cargar datos reales hasta cerrar las puertas de identidad, base de datos, permisos y privacidad.
 
 ## Fuentes y especificaciones
 
