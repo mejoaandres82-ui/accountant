@@ -7,15 +7,15 @@
 - API Cloudflare Worker con autenticación OIDC/JWKS, contexto de organización y autorización basada en membresía/permisos.
 - Descubrimiento de membresías y entidades legales.
 - API de documentos: referencias HTTPS privadas al almacenamiento del cliente, listado filtrado y consulta de metadatos con permisos `document.read` / `document.read_own`.
-- Portal web en `apps/portal`: login OIDC/PKCE, workbench documental y circuito de alta de clientes por enlace de un solo uso, checklist inicial de 7 documentos, recepción por referencia externa y revisión del despacho.
-- Migraciones PostgreSQL 0001–0008, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
-- Pruebas PostgreSQL 17 de migraciones, esquema, RLS, aislamiento entre tenants y auditoría append-only.
-- Pruebas unitarias y typecheck de la API, más assertions PostgreSQL para invitaciones, RLS y privilegios mínimos.
+- Portal web en `apps/portal`: login OIDC/PKCE, workbench documental y circuito de alta de clientes por enlace de un solo uso, checklist inicial de 7 documentos, recepción por referencia externa, revisión del despacho y centro de alertas interno con vencimientos y escalamiento.
+- Migraciones PostgreSQL 0001–0009, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
+- Pruebas PostgreSQL 17 de migraciones, esquema, RLS, aislamiento entre tenants, auditoría append-only y despacho idempotente de notificaciones.
+- Pruebas unitarias y typecheck de la API, más assertions PostgreSQL para invitaciones, notificaciones, RLS y privilegios mínimos.
 - Workflow de despliegue manual protegido por preflight de base dedicada, Hyperdrive y OIDC; R2 está fuera del alcance activo.
 
 ## Qué no está terminado
 
-El portal actual es una primera superficie documental, no el sistema contable completo. El onboarding de clientes por invitación y checklist documental ya tiene una implementación en revisión. Todavía faltan la provisión inicial de la organización y del personal del despacho, envío automático de correo/WhatsApp, recordatorios programados, verificación de permisos del proveedor de archivos, OCR/lectura documental, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad real, base dedicada, Hyperdrive y hosting de producción aún no están conectados. El envío de invitaciones se realiza copiando el enlace o abriendo WhatsApp; no se afirma que exista un servicio de correo automático. R2 está deliberadamente desactivado y no es requisito del primer modo: el cliente conserva los archivos en su proveedor y Accountant OS registra únicamente referencias y metadatos. No usar enlaces públicos ni cargar datos reales hasta cerrar las puertas de identidad, base de datos, permisos y privacidad.
+El portal actual es una primera superficie documental, no el sistema contable completo. El onboarding de clientes por invitación y checklist documental ya tiene una implementación en revisión. Todavía faltan la provisión inicial de la organización y del personal del despacho, envío automático de correo/WhatsApp/SMS y confirmaciones de entrega, verificación de permisos del proveedor de archivos, OCR/lectura documental, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad real, base dedicada, Hyperdrive y hosting de producción aún no están conectados. Las alertas de vencimiento y revisión se entregan dentro del portal cada 15 minutos; la invitación se comparte copiando el enlace o abriendo WhatsApp. No se afirma que exista envío externo automático. R2 está deliberadamente desactivado y no es requisito del primer modo: el cliente conserva los archivos en su proveedor y Accountant OS registra únicamente referencias y metadatos. No usar enlaces públicos ni cargar datos reales hasta cerrar las puertas de identidad, base de datos, permisos y privacidad.
 
 ## Fuentes y especificaciones
 
@@ -52,3 +52,11 @@ Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de pr
 Estos documentos son estrategia y especificación. No cambian el estado operativo descrito en este README ni autorizan el uso con datos reales.
 
 - [Conexión del portal, OIDC y runbook de release](docs/PORTAL_SETUP.md)
+
+## Seguimiento automático
+
+- El Worker ejecuta `platform.dispatch_due_client_notifications` mediante un Cron Trigger cada 15 minutos.
+- El motor genera alertas internas para clientes por vencimiento próximo, vencimiento alcanzado y retrasos de 1, 3 y 7 días; para el despacho genera escalamiento de vencimientos y recordatorios de revisión documental atrasada.
+- Las alertas son idempotentes y visibles únicamente para su destinatario dentro del centro de alertas.
+- El portal actualiza la bandeja al abrir la organización y cada minuto mientras permanece visible.
+- No hay envío de correo, SMS ni WhatsApp Business. El outbox no se presenta como entrega. Consulta [docs/NOTIFICATION_ENGINE_OPERATING_MODEL.md](docs/NOTIFICATION_ENGINE_OPERATING_MODEL.md).
