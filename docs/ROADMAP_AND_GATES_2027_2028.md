@@ -32,8 +32,7 @@ Esto acredita únicamente esos workflows y ese commit; no implica despliegue, ce
 
 ### Infraestructura
 
-- R2 no está habilitado en la cuenta de Cloudflare; la API reportó error 10042.
-- Falta bucket privado nodaltra-accounting-documents.
+- R2 se retira deliberadamente del alcance activo hasta que exista presupuesto. No se crea bucket ni se incurre en coste de almacenamiento.
 - Falta PostgreSQL dedicado y vacío para Accounting OS.
 - Falta Hyperdrive dedicado nodaltra-accounting-postgres.
 - Falta configuración real OIDC/JWKS.
@@ -87,13 +86,13 @@ Tareas:
 5. Desplegar primero a staging con datos sintéticos.
 6. Ejecutar migraciones desde cero y probar health/readiness.
 7. Validar CORS, rotación de secretos y permisos.
-8. Implementar escaneo antimalware y cuarentena con aceptación/rechazo.
-9. Ejecutar restore drill y verificar retención/borrado.
-10. Verificar logs, métricas, alertas y runbooks.
+8. Validar que las referencias solo acepten HTTPS y proveedores permitidos; no descargar, proxyar ni procesar el archivo.
+9. Revisar que los enlaces fuente estén restringidos a usuarios/grupos autorizados y definir cómo se revocan.
+10. Ejecutar restore drill de los metadatos y verificar logs, métricas, alertas y runbooks.
 
-**Aceptación:** deploy staging reproducible; ninguna ruta de documento no escaneado a aceptación; pruebas negativas de permisos y tenant; restauración exitosa documentada; sin secretos en logs o Git.
+**Aceptación:** deploy staging reproducible; los bytes del documento nunca entran al sistema; referencias solo aparecen en el tenant y rol autorizados; URLs completas no aparecen en listados, logs, audit events ni outbox; restauración de metadatos exitosa documentada; sin secretos en logs o Git.
 
-### Gate 2 — Document Operations Desk
+### Gate 2 — Customer-managed Document Operations Desk
 
 **Objetivo:** entregar el primer flujo útil para despacho y empresa.
 
@@ -250,11 +249,12 @@ Una persona puede ocupar más de un rol durante el inicio, pero no debe aprobar 
 - [ ] Validadores originales pasan.
 - [ ] OpenAPI y catálogo reconciliados.
 - [ ] PostgreSQL dedicado y Hyperdrive dedicado.
-- [ ] R2 habilitado, privado y antimalware.
+- [ ] R2 permanece deshabilitado y ausente de Wrangler/preflight; no hay gasto de almacenamiento en el alcance actual.
+- [ ] Referencias HTTPS privadas, control de acceso en el proveedor del cliente y no-descarga verificados.
 - [ ] OIDC real, permisos, CORS y secrets.
 - [ ] Pruebas tenant-isolation y seguridad.
 - [ ] Backup/restore probado.
-- [ ] Portal y E2E completos para el alcance liberado.
+- [ ] Portal y E2E completos para el alcance de referencias externas.
 - [ ] Accounting golden tests revisados.
 - [ ] Revisión contable y fiscal del flujo.
 - [ ] Monitoreo, incident response y runbooks.
