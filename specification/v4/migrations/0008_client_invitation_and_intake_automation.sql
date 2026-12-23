@@ -339,14 +339,16 @@ BEGIN
 
   PERFORM set_config('app.user_id',v_user_id::text,true);
 
-  UPDATE practice.client_access_invitations
-     SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
-   WHERE id=v_invite.id AND organization_id=v_invite.organization_id AND status='pending';
-
+  -- Assign tasks while the invitation is still pending: the token-scoped RLS
+  -- policy permits this one exact redemption transaction and nothing else.
   UPDATE practice.client_request_tasks
      SET assigned_client_user_id=v_user_id,updated_at=now()
    WHERE invitation_id=v_invite.id AND organization_id=v_invite.organization_id
      AND assigned_client_user_id IS NULL;
+
+  UPDATE practice.client_access_invitations
+     SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
+   WHERE id=v_invite.id AND organization_id=v_invite.organization_id AND status='pending';
 
   -- Keep membership creation, invitation consumption and event delivery intent atomic.
   INSERT INTO audit.audit_events
