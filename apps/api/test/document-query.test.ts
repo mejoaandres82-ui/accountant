@@ -43,7 +43,7 @@ describe("document list query", () => {
   });
 
   it("rejects unsupported status and document types", () => {
-    for (const [key, value] of [["status", "pending"], ["documentType", "tax_return"]]) {
+    for (const [key, value] of [["status", "pending"], ["documentType", "tax_return"]] as const) {
       const url = new URL("https://accounting.invalid");
       url.searchParams.set(key, value);
       expect(() => parseDocumentListQuery(url)).toThrowError(expect.objectContaining({ code: "INVALID_QUERY_PARAMETER" }));
