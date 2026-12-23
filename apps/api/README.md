@@ -14,6 +14,7 @@ This is the first executable API slice on top of the v4 database model. It imple
 - POST /api/v1/orgs/:orgId/integrations/nodaltra-agro — owner/admin creates or rotates one credential mapped to a specific Agro tenant and active legal entity; the raw token is returned once.
 - GET /api/v1/orgs/:orgId/integrations/nodaltra-agro — lists mapped connections without token material.
 - POST /api/v1/orgs/:orgId/integrations/nodaltra-agro/revoke — revokes one mapped Agro tenant connection.
+- GET /api/v1/integrations/nodaltra-agro/status?sourceTenantId=:uuid — verifies that the one-time machine token is active and mapped to the exact Agro workspace; returns only its Accountant organization/legal-entity IDs.
 - POST /api/v1/integrations/nodaltra-agro/events — machine-to-machine event intake using the per-tenant bearer token; accepted events are idempotent and create captured economic events plus draft transactions only.
 
 
