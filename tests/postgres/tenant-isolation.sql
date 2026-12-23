@@ -73,6 +73,24 @@ VALUES
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01')
 ON CONFLICT (id) DO NOTHING;
 
+-- Pending invitation + checklist item for a complete token-redemption integration test.
+INSERT INTO practice.client_access_invitations
+ (id,organization_id,legal_entity_id,email,token_hash,status,expires_at,created_by)
+VALUES
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa26','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa10','redeem@example.invalid',repeat('f',64),'pending',
+  now()+interval '7 days','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO practice.client_request_tasks
+ (id,organization_id,invitation_id,legal_entity_id,task_key,title,description,document_type,status,due_at,created_by)
+VALUES
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa27','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa26','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa10',
+  'redemption_test_invoice','Redemption test invoice','Test assigning tasks during invitation redemption.','invoice',
+  'requested',now()+interval '14 days','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01')
+ON CONFLICT (id) DO NOTHING;
+
 -- Runtime role must not be privileged enough to bypass tenant policies or post journals directly.
 -- Evaluate object privileges as the migration/test owner, before switching to the restricted role.
 DO $$
@@ -141,7 +159,7 @@ SET LOCAL ROLE nodaltra_api_runtime;
 SELECT * FROM platform.establish_request_context(
  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid,'test-client-subject-one'
 );
-DO $
+DO $$
 DECLARE v_count integer; v_blocked boolean := false;
 BEGIN
   SELECT count(*) INTO v_count FROM practice.client_request_tasks;
@@ -175,6 +193,41 @@ BEGIN
     v_blocked := true;
   END;
   IF NOT v_blocked THEN RAISE EXCEPTION 'Client portal was able to insert its own checklist task'; END IF;
+END $$;
+ROLLBACK;
+
+-- Redeem a real pending invitation as the restricted API runtime and prove that
+-- SELECT FOR UPDATE, token-scoped task assignment, membership creation and audit work together.
+BEGIN;
+SET LOCAL ROLE nodaltra_api_runtime;
+SELECT * FROM platform.accept_client_invitation(
+  repeat('f',64),
+  'test-client-subject-redemption',
+  'redeem@example.invalid',
+  'Client Redemption Test',
+  gen_random_uuid()
+);
+DO $
+DECLARE v_count integer;
+BEGIN
+  SELECT count(*) INTO v_count FROM practice.client_access_invitations;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'Redemption must expose only its accepted invitation, found %',v_count;
+  END IF;
+
+  SELECT count(*) INTO v_count
+    FROM practice.client_request_tasks
+   WHERE id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa27'::uuid
+     AND assigned_client_user_id=platform.current_user_id();
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'Redemption did not assign the checklist task to the new client identity';
+  END IF;
+
+  IF platform.has_permission('client.task.read_own') IS DISTINCT FROM true
+     OR platform.has_permission('client.task.manage') IS DISTINCT FROM false
+     OR platform.has_permission('client.invite') IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Redemption did not create the least-privilege client membership';
+  END IF;
 END $;
 ROLLBACK;
 
