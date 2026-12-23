@@ -39,3 +39,13 @@ En PostgreSQL 17, consulta el workflow `.github/workflows/postgres-migrations.ym
 ## Despliegue controlado
 
 Consulta [docs/PRODUCTION_LAUNCH.md](docs/PRODUCTION_LAUNCH.md). El deploy de producción es manual; necesita un PostgreSQL dedicado vacío, Hyperdrive dedicado, bucket R2 privado y un proveedor OIDC real. No reutilizar la base de otro Worker. CI verde no equivale a certificación contable ni autorización de producción.
+
+
+## Estrategia de startup 2027–2028
+
+- [Blueprint de startup, mercado y modelo de negocio](docs/STARTUP_BLUEPRINT_2027_2028.md)
+- [Mapa de producto y 28 capacidades](docs/PRODUCT_MAP_2027_2028.md)
+- [Tendencias de mercado y regulatorias 2027–2028](docs/MARKET_TRENDS_2027_2028.md)
+- [Roadmap, gates de lanzamiento y validación](docs/ROADMAP_AND_GATES_2027_2028.md)
+
+Estos documentos son estrategia y especificación. No cambian el estado operativo descrito en este README ni autorizan el uso con datos reales.
