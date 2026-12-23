@@ -18,7 +18,7 @@
 **Salida:** expediente de alta versionado, responsables, políticas y obligaciones iniciales.  
 **Control:** ninguna entidad pasa a operación solo por haber sido creada; se requiere revisión del perfil y autorización.
 
-### B. Operación diaria
+### B. Operación diaria — almacenamiento gestionado por el cliente
 
 1. La empresa conserva CFDI, PDF, XML, fotografías y estados de cuenta en su propio proveedor de archivos.
 2. Registra en Accountant OS un enlace HTTPS privado, entidad, tipo y nombre visible.
@@ -74,10 +74,10 @@ Los nombres siguientes son una taxonomía de producto para organizar el roadmap,
 | C02 | Identidad y acceso | OIDC, miembros, roles, permisos y sesiones | P0 |
 | C03 | Day Zero / alta | Perfil empresarial, entidades y checklist de alta | P0 |
 | C04 | Consentimiento y privacidad | Avisos, autorizaciones, contratos y retención | P0 |
-| C05 | Portal del cliente | Carga guiada, estado y solicitudes | P0 |
-| C06 | Ingesta documental | Recepción, metadatos, hash, idempotencia y cuarentena | P0 |
-| C07 | Extracción documental | OCR, campos, confianza y evidencia | P0 |
-| C08 | Validación y expediente | Duplicados, consistencia, aceptación y versionado | P0 |
+| C05 | Portal del cliente | Alta guiada, registro de referencias privadas, estado y solicitudes | P0 |
+| C06 | Referencias documentales | URL HTTPS permitida, proveedor, metadatos, idempotencia y trazabilidad; sin bytes | P0 |
+| C07 | Extracción documental | OCR/campos/confianza solo cuando exista una vía autorizada de procesamiento; no activa en modo sin almacenamiento | P2 |
+| C08 | Validación y expediente | Verificación humana de acceso, completitud, duplicados declarados y versionado | P0 |
 | C09 | Calendario de obligaciones | Fechas, responsables, dependencias y alertas | P1 |
 | C10 | Inteligencia regulatoria | Fuentes, cambios, reglas y vigencias | P1 |
 | C11 | Registro CFDI | XML, emisor, receptor, UUID, estatus y complementos | P1 |
@@ -150,7 +150,7 @@ El sistema debe registrar agente, versión, modelo, prompt/política versionada,
         |        |          |
      PostgreSQL / Evidence / Audit
         |
-    Private document object store
+    Customer-managed document provider (URL reference only; no file transfer)
         |
     External adapters: SAT, PAC, banks, payroll, accounting exports
 
@@ -163,7 +163,7 @@ El sistema debe registrar agente, versión, modelo, prompt/política versionada,
 5. **Reglas:** versiones con fecha de vigencia, fuente, jurisdicción y aprobador.
 6. **Agentes:** invocan herramientas de dominio autorizadas; nunca acceden directamente a credenciales o tablas generales.
 7. **Datos:** PostgreSQL con claves foráneas, restricciones, RLS, idempotencia y auditoría.
-8. **Objetos:** almacenamiento privado, cuarentena y escaneo antimalware.
+8. **Documentos:** referencia a contenido gestionado por el cliente; no se transfiere, descarga ni almacena el archivo.
 9. **Integraciones:** adaptadores independientes; cada proveedor tiene contrato, scopes y health checks.
 10. **Observabilidad:** métricas, tracing, logs estructurados, alertas y evidencia de decisiones.
 
