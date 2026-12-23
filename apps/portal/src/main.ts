@@ -50,9 +50,10 @@ function showLoading(value: boolean): void {
   loading = value;
   const refresh = document.querySelector<HTMLButtonElement>("#refresh-documents");
   const submit = document.querySelector<HTMLButtonElement>("#upload-submit");
-  const fileInput = document.querySelector<HTMLInputElement>("#document-file");
+  const sourceUrl = document.querySelector<HTMLInputElement>("#source-url")?.value.trim() ?? "";
+  const displayName = document.querySelector<HTMLInputElement>("#display-name")?.value.trim() ?? "";
   if (refresh) refresh.disabled = value;
-  if (submit) submit.disabled = value || !fileInput?.files?.length;
+  if (submit) submit.disabled = value || !sourceUrl || !displayName;
 }
 
 function renderLogin(message?: string): void {
@@ -137,13 +138,13 @@ function renderAppShell(userLabel: string): void {
             <div class="context-meta"><span class="status-dot"></span><span>Datos aislados por organización</span></div>
           </section>
           <section class="metric-grid">
-            <article class="metric-card"><span class="metric-label">DOCUMENTOS EN ESTA VISTA</span><strong id="metric-total">—</strong><span class="metric-foot">Registros cargados</span></article>
-            <article class="metric-card"><span class="metric-label">EN CUARENTENA</span><strong id="metric-quarantine">—</strong><span class="metric-foot">Pendientes de escaneo y revisión</span></article>
+            <article class="metric-card"><span class="metric-label">REFERENCIAS EN ESTA VISTA</span><strong id="metric-total">—</strong><span class="metric-foot">Registros cargados</span></article>
+            <article class="metric-card"><span class="metric-label">PENDIENTES</span><strong id="metric-quarantine">—</strong><span class="metric-foot">Pendientes de escaneo y revisión</span></article>
             <article class="metric-card"><span class="metric-label">ACEPTADOS</span><strong id="metric-accepted">—</strong><span class="metric-foot">Según estado registrado</span></article>
             <article class="metric-card metric-card--quiet"><span class="metric-label">ESTADO DEL SISTEMA</span><strong class="metric-live">Conectado</strong><span class="metric-foot">API autenticada</span></article>
           </section>
           <section class="documents-panel">
-            <div class="panel-heading"><div><p class="eyebrow">EXPEDIENTES</p><h2>Documentos recibidos</h2><p class="muted">Los archivos nuevos permanecen en cuarentena hasta su aceptación.</p></div><span class="count-label" id="document-count">0 elementos</span></div>
+            <div class="panel-heading"><div><p class="eyebrow">EXPEDIENTES</p><h2>Documentos recibidos</h2><p class="muted">Las referencias quedan pendientes de revisión del despacho.</p></div><span class="count-label" id="document-count">0 elementos</span></div>
             <div class="toolbar">
               <div class="field field--compact"><label for="status-filter">Estado</label><select id="status-filter"><option value="">Todos</option><option value="pending_review">Pendiente de revisión</option><option value="needs_access">Acceso pendiente</option><option value="quarantined">En cuarentena (archivo heredado)</option><option value="accepted">Aceptados</option><option value="rejected">Rechazados</option><option value="archived">Archivados</option></select></div>
               <div class="field field--compact"><label for="type-filter">Tipo</label><select id="type-filter"><option value="">Todos los tipos</option><option value="invoice">Factura</option><option value="receipt">Recibo</option><option value="bank_statement">Estado de cuenta</option><option value="payroll_support">Soporte de nómina</option><option value="contract">Contrato</option><option value="other">Otro</option><option value="unclassified">Sin clasificar</option></select></div>
@@ -161,7 +162,7 @@ function renderAppShell(userLabel: string): void {
             <div class="table-wrap">
               <table><thead><tr><th>DOCUMENTO</th><th>TIPO</th><th>ENTIDAD</th><th>ESTADO</th><th>RECIBIDO</th><th></th></tr></thead><tbody id="document-rows"></tbody></table>
             </div>
-            <div class="empty-state" id="empty-state" hidden><span>▤</span><strong>No hay documentos en esta vista</strong><p>Los documentos cargados por la empresa aparecerán aquí.</p></div>
+            <div class="empty-state" id="empty-state" hidden><span>▤</span><strong>No hay documentos en esta vista</strong><p>Las referencias registradas por la empresa aparecerán aquí.</p></div>
             <div class="table-footer"><span id="pagination-label">Mostrando 0 elementos</span><button id="load-more" class="button button--secondary button--small" hidden>Ver más</button></div>
           </section>
           <p class="compliance-note">Accountant OS registra referencias a archivos gestionados por el cliente. No copia, almacena, descarga ni escanea esos archivos; el contador debe verificar que su acceso esté autorizado.</p>
