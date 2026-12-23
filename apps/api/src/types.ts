@@ -10,7 +10,6 @@ export interface Env {
   OIDC_AUDIENCE?: string;
   OIDC_JWKS_URL?: string;
   CORS_ORIGINS?: string;
-  MAX_DOCUMENT_BYTES?: string;
 }
 
 export interface AuthContext {
