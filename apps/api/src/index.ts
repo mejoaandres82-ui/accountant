@@ -183,15 +183,11 @@ async function acceptClientInvitation(request: Request, env: Env, traceId: strin
   if (typeof token !== "string") throw new HttpError(400, "INVALID_INVITATION_TOKEN", "A valid invitation token is required.");
   const tokenHash = await hashClientInvitationToken(token);
   const rows = await getDb(env).unsafe(
-    "SELECT * FROM platform.accept_client_invitation($1,$2,$3,$4)",
-    [tokenHash, auth.subject, auth.email, auth.displayName ?? auth.email]
+    "SELECT * FROM platform.accept_client_invitation($1,$2,$3,$4,$5::uuid)",
+    [tokenHash, auth.subject, auth.email, auth.displayName ?? auth.email, traceId]
   );
   const accepted = rows[0];
   if (!accepted) throw new HttpError(403, "INVITATION_NOT_ACCEPTED", "The invitation could not be accepted.");
-  await getDb(env).unsafe(
-    "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) VALUES ($1::uuid,'client_invitation',$2::uuid,'client.invitation.accepted',$3::jsonb,now(),0)",
-    [accepted.organization_id, crypto.randomUUID(), JSON.stringify({ userId: accepted.user_id, legalEntityId: accepted.legal_entity_id })]
-  );
   return json({
     accepted: true,
     organizationId: accepted.organization_id,
