@@ -25,3 +25,25 @@
 .button--small{padding:7px 10px;font-size:9px}
 @media(max-width:900px){.invite-form{grid-template-columns:1fr 1fr}.invite-form button{grid-column:1/-1}}
 @media(max-width:740px){.invite-form{grid-template-columns:1fr}.invite-form button{grid-column:auto}.client-task-card{align-items:flex-start;flex-direction:column;padding:14px}.client-task-side{width:100%;justify-items:start}.client-task-actions{justify-content:flex-start}.invite-actions{display:grid;grid-template-columns:1fr}.invite-actions .button{justify-content:center}}
+
+
+.notifications-panel{margin-bottom:18px}
+.notification-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-top:1px solid #2b3b51;background:#142237}
+.notification-summary strong{color:#dbe8f5;font-size:11px}
+.notification-summary span{color:#7f95af;font-size:9px}
+.notification-list{display:grid;gap:0}
+.notification-card{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:15px 20px;border-top:1px solid #28394e}
+.notification-card--unread{background:#17283d}
+.notification-card--read{opacity:.72}
+.notification-main{min-width:0;flex:1}
+.notification-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.notification-title{color:#e4edf7;font-size:11px;font-weight:650}
+.notification-body{margin:7px 0;color:#a6b8cc;font-size:10px;line-height:1.55}
+.notification-meta{color:#7288a1;font-size:9px}
+.notification-priority{border-radius:999px;padding:3px 7px;font-size:8px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.notification-priority--low,.notification-priority--normal{background:#25384d;color:#b9c9d9}
+.notification-priority--high{background:#59452a;color:#f0d49e}
+.notification-priority--urgent{background:#5a3534;color:#ffc3ad}
+.notification-actions{display:flex;align-items:center;justify-content:flex-end;flex-shrink:0}
+.notification-read-label{color:#7d95ad;font-size:9px}
+@media(max-width:740px){.notification-summary{align-items:flex-start;flex-direction:column;padding:10px 14px}.notification-card{align-items:flex-start;flex-direction:column;padding:13px 14px}.notification-actions{width:100%;justify-content:flex-start}.notification-actions .button{width:100%}}
