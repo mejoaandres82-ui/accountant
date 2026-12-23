@@ -9,8 +9,9 @@ Browser portal for the document operations workflow.
 - Organization membership and legal-entity discovery through the existing API.
 - Document workbench listing with status/type/entity filters and cursor pagination.
 - Document metadata drawer; no document bytes, storage keys or credentials are exposed.
-- Upload PDF/XML/JPEG/PNG, maximum 10 MiB, to the API's existing quarantine endpoint.
-- Explicit quarantine state; no UI action can accept, reject, post, file taxes or release payments.
+- Register private HTTPS references to files held by the client in Google Drive, OneDrive, SharePoint, Dropbox or Box.
+- The browser sends only the link and metadata; the API never downloads or stores file bytes.
+- Explicit `pending_review` state; no UI action can accept, reject, post, file taxes or release payments.
 
 ## Local development
 
@@ -46,8 +47,8 @@ The API currently lists memberships and legal entities; it does not yet provide 
 
 - Access token is kept in browser session storage and is sent only as a bearer token to the configured API origin.
 - API calls use `credentials: omit`, `cache: no-store`, and no cookie-based API authentication.
-- The UI does not render file bytes or private R2 object keys.
-- Documents remain quarantined. The API has not implemented malware scanning/OCR/acceptance yet.
+- The UI does not transfer file bytes or expose storage credentials. The external source URL is shown only to authorized organization members.
+- Documents remain quarantined. The API does not inspect or scan customer-managed files. Their access controls and malware checks remain the responsibility of the customer’s file provider.
 - The portal does not expose accounting posting, tax filing, payroll, payments or irreversible operations.
 - Never use real client records until the production launch gates in `docs/PRODUCTION_LAUNCH.md` are closed.
 
