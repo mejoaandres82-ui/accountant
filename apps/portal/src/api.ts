@@ -17,16 +17,24 @@ export interface LegalEntity {
   status: string;
 }
 
-export type DocumentStatus = "quarantined" | "accepted" | "rejected" | "archived";
+export type DocumentStatus =
+  | "quarantined"
+  | "pending_review"
+  | "needs_access"
+  | "accepted"
+  | "rejected"
+  | "archived";
 
 export interface AccountingDocument {
   id: string;
   legalEntityId: string | null;
   documentType: string;
   sourceType: string;
+  sourceProvider: string | null;
+  storageMode: "customer_managed" | "platform_storage";
   mimeType: string;
   byteLength: number;
-  sha256: string;
+  sha256: string | null;
   receivedAt: string;
   documentDate: string | null;
   status: DocumentStatus;
@@ -36,6 +44,7 @@ export interface AccountingDocument {
 
 export interface DocumentDetail extends AccountingDocument {
   scanStatus: string;
+  sourceUrl: string | null;
 }
 
 interface ApiErrorPayload {
@@ -107,28 +116,36 @@ export async function getDocument(token: string, organizationId: string, documen
   return data.document;
 }
 
-export async function uploadDocument(
+export interface NewDocumentReference {
+  sourceUrl: string;
+  displayName: string;
+  legalEntityId: string;
+  documentType: string;
+}
+
+export async function registerDocumentReference(
   token: string,
   organizationId: string,
-  file: File,
-  legalEntityId: string,
-  documentType: string
-): Promise<{ documentId: string; status: string; message?: string }> {
-  if (file.size < 1 || file.size > 10 * 1024 * 1024) {
-    throw new Error("El archivo debe pesar entre 1 byte y 10 MiB.");
-  }
-  const form = new FormData();
-  form.set("file", file, file.name);
-  if (legalEntityId) form.set("legalEntityId", legalEntityId);
-  form.set("documentType", documentType);
-
+  reference: NewDocumentReference
+): Promise<{
+  documentId: string;
+  status: string;
+  sourceType: string;
+  storageMode: string;
+  sourceProvider: string;
+  idempotentReplay: boolean;
+  message: string;
+}> {
   return request(
-    `/api/v1/orgs/${encodeURIComponent(organizationId)}/documents`,
+    `/api/v1/orgs/${encodeURIComponent(organizationId)}/document-references`,
     token,
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
-      body: form
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID()
+      },
+      body: JSON.stringify(reference)
     }
   );
 }
