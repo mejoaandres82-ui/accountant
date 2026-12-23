@@ -61,8 +61,9 @@ async function main() {
   const jwks = httpsUrl("OIDC_JWKS_URL", jwksUrl);
   const workerUrl = httpsUrl("WORKER_BASE_URL", workerBaseUrl);
   if (!audience || audience.includes("__")) throw new Error("OIDC_AUDIENCE is not configured.");
-  if (!workerUrl.hostname.endsWith(".workers.dev") && workerUrl.hostname.length < 4) {
-    throw new Error("WORKER_BASE_URL must point to the deployed accounting API.");
+  if (workerUrl.hostname === "localhost" || workerUrl.hostname.endsWith(".example.com") ||
+      workerUrl.pathname !== "/" || workerUrl.search || workerUrl.hash) {
+    throw new Error("WORKER_BASE_URL must be the exact HTTPS origin of the deployed accounting API.");
   }
 
   const origins = corsOrigins.split(",").map(v => v.trim()).filter(Boolean);
@@ -93,8 +94,16 @@ async function main() {
   const origin = hyperdrive.origin ?? {};
   const originHost = String(origin.host ?? "").toLowerCase();
   const originDatabase = String(origin.database ?? "");
+  if (!["postgres", "postgresql"].includes(String(origin.scheme ?? "").toLowerCase())) {
+    throw new Error("The accounting Hyperdrive origin must be PostgreSQL.");
+  }
   if (!originHost || originHost !== databaseUrl.hostname.toLowerCase()) {
     throw new Error("ACCOUNTING_DATABASE_URL host does not match the dedicated Hyperdrive origin.");
+  }
+  const hyperdrivePort = Number(origin.port ?? 5432);
+  const directPort = Number(databaseUrl.port || 5432);
+  if (hyperdrivePort !== directPort) {
+    throw new Error("ACCOUNTING_DATABASE_URL port does not match the dedicated Hyperdrive origin.");
   }
   if (!originDatabase || originDatabase !== directDatabase) {
     throw new Error("ACCOUNTING_DATABASE_URL database name does not match the dedicated Hyperdrive origin.");
@@ -111,7 +120,7 @@ async function main() {
   let config = fs.readFileSync(configPath, "utf8");
   const replacements = new Map([
     ["__ACCOUNTING_HYPERDRIVE_ID__", hyperdriveId],
-    ["__OIDC_ISSUER__", issuerUrl.toString().replace(/\/$/, "")],
+    ["__OIDC_ISSUER__", issuer],
     ["__OIDC_AUDIENCE__", audience],
     ["__OIDC_JWKS_URL__", jwks.toString()],
     ["__CORS_ORIGINS__", origins.join(",")]
