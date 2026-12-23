@@ -400,10 +400,10 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const entityMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/legal-entities$/);
   if (request.method === "GET" && entityMatch) return listLegalEntities(request, env, entityMatch[1]!);
 
-  const documentsListMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/documents$/);
+  const documentsListMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/documents$"));
   if (request.method === "GET" && documentsListMatch) return listDocuments(request, env, documentsListMatch[1]!, traceId);
 
-  const documentDetailMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/documents\\/([^/]+)$/);
+  const documentDetailMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/documents/([^/]+)$"));
   if (request.method === "GET" && documentDetailMatch) return getDocument(request, env, documentDetailMatch[1]!, documentDetailMatch[2]!, traceId);
 
   const uploadMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/documents$/);
