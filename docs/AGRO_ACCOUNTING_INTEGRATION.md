@@ -21,7 +21,7 @@ Request:
 }
 ```
 
-The organization ID in the route is only a requested scope; OIDC membership, `integration.manage`, legal-entity ownership and active status are checked in the same PostgreSQL transaction. One Agro tenant UUID can be mapped to only one Accountant organization. Creating the connection returns a random 256-bit bearer token exactly once. The database stores only its SHA-256 hash.
+The organization ID in the route is only a requested scope; OIDC membership, `integration.manage`, legal-entity ownership and active status are checked in the same PostgreSQL transaction. One Agro tenant UUID can be mapped to only one Accountant organization. Creating the connection returns a random 256-bit bearer token exactly once. The database stores only its SHA-256 hash. The matching Agro server verifies the token with `GET /api/v1/integrations/nodaltra-agro/status?sourceTenantId=...` before saving it, and checks that the returned organization and legal entity equal the operator's selected IDs.
 
 Copy the returned token into the matching Agro tenant's connector configuration immediately. Rotating the connection issues a new token and invalidates the previous one. Use the list and revoke routes without exposing credential material:
 
