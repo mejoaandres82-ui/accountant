@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 /**
- * Read-only production preflight for NODALTRA Accounting API.
+ * Read-only preflight for the R2-free NODALTRA Accounting API.
  *
- * Checks an explicitly dedicated Hyperdrive and private R2 bucket, verifies
- * that the direct migration URL points to the same Postgres origin, validates
- * OIDC/CORS settings, and renders wrangler.toml locally. It never creates
- * Cloudflare resources or prints credentials.
+ * Verifies that the Hyperdrive selected for deployment matches the direct
+ * PostgreSQL migration URL, validates OIDC/CORS settings, and renders the
+ * local Wrangler config. It never creates resources or prints credentials.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -30,10 +29,6 @@ async function cloudflareGet(accountId, token, resourcePath, label) {
   let body;
   try { body = await response.json(); } catch { throw new Error(`${label} returned a non-JSON response (HTTP ${response.status})`); }
   if (!response.ok || body.success !== true) {
-    const code = body.errors?.[0]?.code;
-    if (label === "R2 bucket" && code === 10042) {
-      throw new Error("R2 is not enabled for this Cloudflare account. Enable R2 in the Cloudflare Dashboard, create the private bucket nodaltra-accounting-documents, then rerun this preflight.");
-    }
     const message = body.errors?.[0]?.message ?? `HTTP ${response.status}`;
     throw new Error(`${label} preflight failed: ${message}`);
   }
@@ -54,9 +49,11 @@ async function main() {
   const jwksUrl = requireEnv("OIDC_JWKS_URL");
   const corsOrigins = requireEnv("CORS_ORIGINS");
   const workerBaseUrl = requireEnv("WORKER_BASE_URL");
+  const allowSharedHyperdrive = process.env.ACCOUNTING_ALLOW_SHARED_HYPERDRIVE === "true";
 
   if (!/^[a-f0-9]{32}$/i.test(accountId)) throw new Error("CLOUDFLARE_ACCOUNT_ID must be a 32-character account ID.");
   if (!/^[a-f0-9]{32}$/i.test(hyperdriveId)) throw new Error("ACCOUNTING_HYPERDRIVE_ID must be a 32-character Hyperdrive ID.");
+
   const issuerUrl = httpsUrl("OIDC_ISSUER", issuer);
   const jwks = httpsUrl("OIDC_JWKS_URL", jwksUrl);
   const workerUrl = httpsUrl("WORKER_BASE_URL", workerBaseUrl);
@@ -83,14 +80,18 @@ async function main() {
     throw new Error("ACCOUNTING_DATABASE_URL must require TLS (sslmode=require, verify-ca or verify-full).");
   }
   const directDatabase = decodeURIComponent(databaseUrl.pathname.replace(/^\//, ""));
-  if (!directDatabase) throw new Error("ACCOUNTING_DATABASE_URL must name a dedicated database.");
+  if (!directDatabase) throw new Error("ACCOUNTING_DATABASE_URL must name the accounting database.");
 
   const hyperdrive = await cloudflareGet(
     accountId, token, `hyperdrive/configs/${hyperdriveId}`, "Accounting Hyperdrive"
   );
-  if (hyperdrive.name !== "nodaltra-accounting-postgres") {
-    throw new Error("Hyperdrive must be a dedicated configuration named nodaltra-accounting-postgres. Do not reuse nodaltra-postgres or a database shared with another application.");
+  const allowedNames = allowSharedHyperdrive
+    ? new Set(["nodaltra-accounting-postgres", "nodaltra-postgres"])
+    : new Set(["nodaltra-accounting-postgres"]);
+  if (!allowedNames.has(hyperdrive.name)) {
+    throw new Error("Hyperdrive must be named nodaltra-accounting-postgres. To deliberately use the existing shared nodaltra-postgres configuration, set ACCOUNTING_ALLOW_SHARED_HYPERDRIVE=true only after reviewing the shared-schema migration impact.");
   }
+
   const origin = hyperdrive.origin ?? {};
   const originHost = String(origin.host ?? "").toLowerCase();
   const originDatabase = String(origin.database ?? "");
@@ -98,29 +99,20 @@ async function main() {
     throw new Error("The accounting Hyperdrive origin must be PostgreSQL.");
   }
   if (!originHost || originHost !== databaseUrl.hostname.toLowerCase()) {
-    throw new Error("ACCOUNTING_DATABASE_URL host does not match the dedicated Hyperdrive origin.");
+    throw new Error("ACCOUNTING_DATABASE_URL host does not match the selected Hyperdrive origin.");
   }
-  const hyperdrivePort = Number(origin.port ?? 5432);
-  const directPort = Number(databaseUrl.port || 5432);
-  if (hyperdrivePort !== directPort) {
-    throw new Error("ACCOUNTING_DATABASE_URL port does not match the dedicated Hyperdrive origin.");
+  if (Number(origin.port ?? 5432) !== Number(databaseUrl.port || 5432)) {
+    throw new Error("ACCOUNTING_DATABASE_URL port does not match the selected Hyperdrive origin.");
   }
   if (!originDatabase || originDatabase !== directDatabase) {
-    throw new Error("ACCOUNTING_DATABASE_URL database name does not match the dedicated Hyperdrive origin.");
-  }
-
-  const bucket = await cloudflareGet(
-    accountId, token, "r2/buckets/nodaltra-accounting-documents", "R2 bucket"
-  );
-  if (bucket.name !== "nodaltra-accounting-documents") {
-    throw new Error("The private R2 bucket name does not match the Worker binding.");
+    throw new Error("ACCOUNTING_DATABASE_URL database name does not match the selected Hyperdrive origin.");
   }
 
   const configPath = path.resolve("wrangler.toml");
   let config = fs.readFileSync(configPath, "utf8");
   const replacements = new Map([
     ["__ACCOUNTING_HYPERDRIVE_ID__", hyperdriveId],
-    ["__OIDC_ISSUER__", issuer],
+    ["__OIDC_ISSUER__", issuerUrl.toString().replace(/\/$/, "")],
     ["__OIDC_AUDIENCE__", audience],
     ["__OIDC_JWKS_URL__", jwks.toString()],
     ["__CORS_ORIGINS__", origins.join(",")]
@@ -134,8 +126,9 @@ async function main() {
   fs.writeFileSync(configPath, config, "utf8");
 
   console.log("PRODUCTION_PREFLIGHT=PASS");
-  console.log("Dedicated Hyperdrive origin/database match: verified (credentials not displayed).");
-  console.log("Private R2 bucket: verified.");
+  console.log("PostgreSQL Hyperdrive origin/database match: verified (credentials not displayed).");
+  console.log(`Hyperdrive config: ${hyperdrive.name}`);
+  console.log("R2: not used; document bytes are stored in PostgreSQL.");
   console.log("OIDC issuer/JWKS and exact HTTPS CORS origins: validated.");
   console.log("wrangler.toml rendered for this deployment only.");
 }
