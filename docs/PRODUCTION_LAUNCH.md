@@ -1,78 +1,98 @@
-# Production launch readiness — NODALTRA Accounting API
+# Production launch readiness — NODALTRA Accounting API (R2-free)
 
 **Repository:** `mejoaandres82-ui/accountant`  
 **Deployment unit:** `apps/api` → Cloudflare Worker `nodaltra-accounting-api`  
-**Current release class:** controlled technical foundation; not an operational accounting product.
+**Storage mode:** PostgreSQL native `bytea`; no R2 dependency.  
+**Release class:** controlled technical foundation, not an operational accounting product.
 
-## What is implemented in GitHub
+## Implemented in GitHub
 
-- OIDC/JWKS authentication and server-side tenant membership/permission checks.
-- PostgreSQL migrations M27, M28 and security/runtime foundation.
-- Private R2 document intake with size/type/signature checks, SHA-256, idempotency, quarantine, audit and outbox records.
-- PostgreSQL 17 migration, schema, RLS, tenant-isolation, permission and append-only audit tests.
-- API TypeScript and document validation tests.
-- Manual Cloudflare deployment pipeline with resource, database and OIDC preflight.
+- OIDC/JWKS authentication using the existing NODALTRA Supabase Auth configuration.
+- Server-side membership and permission checks with tenant context and FORCE RLS.
+- PostgreSQL migrations 0001–0007, including M27, M28, runtime privilege boundaries and PostgreSQL-native document payload storage.
+- Document intake with signature validation, 10 MiB cap, SHA-256, idempotency, transactional storage, audit and outbox.
+- Document list and download endpoints with `document.read` / `document.read_own`, RLS and response hash verification.
+- PostgreSQL 17 schema, RLS, tenant-isolation, permission and append-only audit tests.
+- API typecheck/unit tests and a guarded manual Cloudflare deployment pipeline.
 
-The API currently exposes health, membership discovery, legal-entity listing and quarantined document intake. It does not implement all 28 modules or a complete accountant/customer UI.
+The API still implements only the foundation endpoints. It is not the full 28-module accounting application and does not include a client/accountant portal.
 
-## Production deployment safety gate
+## Live Cloudflare configuration verified
 
-The workflow `.github/workflows/deploy-accounting-api.yml` is **manual only** and requires the `confirm_production=true` input. It runs against the GitHub Environment named `production`. The environment must hold these values:
+The connected account has a deployed Worker named `nodaltra-api` and a Hyperdrive configuration named `nodaltra-postgres`. Its Hyperdrive origin is the existing Supabase PostgreSQL database, with the database login `nodaltra_app`. This is the canonical shared NODALTRA Postgres connection, not a newly created isolated database. The current Worker exposes plain-text `SUPABASE_URL` and `APP_ORIGIN`; the API uses Supabase Auth issuer/JWKS and audience `authenticated`.
 
-### GitHub Environment secrets
+The deployment pipeline now supports this existing Hyperdrive configuration after the explicit `ACCOUNTING_ALLOW_SHARED_HYPERDRIVE=true` workflow setting. Application data remains in NODALTRA-owned schemas with forced RLS. Before migration, the runner checks whether any of those application schemas already contain tables without a migration ledger. If so, it stops and requests schema/migration reconciliation; it does not overwrite an existing installation.
+
+## Storage without R2
+
+Cloudflare R2 is intentionally absent from the Worker config, preflight, runtime bindings and deployment workflow.
+
+Document bytes are stored in `documents.document_storage_payloads` as PostgreSQL `bytea`, associated with a row in `documents.document_storage_objects`. The application caps a document at 10 MiB. Upload metadata, bytes, idempotency, audit and outbox event are inserted in one transaction. The API runtime role can SELECT/INSERT storage rows but cannot UPDATE/DELETE them. Every download checks file size and SHA-256 again.
+
+This tradeoff avoids R2 and a separate storage resource, but it moves binary storage, backup and restore load to PostgreSQL. There is no application-layer envelope encryption in this implementation; it relies on provider-managed database encryption at rest and TLS in transit. Confirm provider encryption, backup retention, restore and deletion policy before ingesting customer tax/financial files. Do not accept a document until antimalware scanning and human review are implemented.
+
+## GitHub Environment values
+
+Create/maintain the Environment named `production`.
+
+### Required secrets
 
 | Secret | Purpose |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | Scoped Cloudflare API token for Worker deployment and reading Hyperdrive/R2 configuration |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account identifier |
-| `ACCOUNTING_DATABASE_URL` | Direct TLS PostgreSQL migration connection to the same dedicated database configured by Hyperdrive |
+| `CLOUDFLARE_API_TOKEN` | Worker deployment + read access to current Worker settings and Hyperdrive |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
+| `ACCOUNTING_DATABASE_URL` | Direct TLS PostgreSQL migration-owner URL, same host/port/database as Hyperdrive |
 
-Never commit these values, put them in `wrangler.toml`, or paste them into issue comments.
+The migration URL must use an administrative/migration role capable of creating schemas and roles. Do not use the restricted `nodaltra_app` runtime login for migrations.
 
-### GitHub Environment variables
+### Optional variables / overrides
 
-| Variable | Required value |
+| Variable | Default / purpose |
 |---|---|
-| `ACCOUNTING_HYPERDRIVE_ID` | ID of a dedicated Hyperdrive configuration named `nodaltra-accounting-postgres` |
-| `OIDC_ISSUER` | HTTPS issuer URL of the production identity provider |
-| `OIDC_AUDIENCE` | Exact audience expected by the Worker |
-| `OIDC_JWKS_URL` | HTTPS JWKS endpoint for that issuer |
-| `CORS_ORIGINS` | Comma-separated exact HTTPS frontend origins; wildcard is rejected |
-| `WORKER_BASE_URL` | HTTPS base URL of the deployed `nodaltra-accounting-api` Worker |
+| `ACCOUNTING_HYPERDRIVE_ID` | Defaults to the verified existing `nodaltra-postgres` Hyperdrive ID |
+| `OIDC_ISSUER` | Defaults to `SUPABASE_URL + /auth/v1` from existing `nodaltra-api` plain-text settings |
+| `OIDC_AUDIENCE` | Defaults to `authenticated` |
+| `OIDC_JWKS_URL` | Defaults to `OIDC_ISSUER + /.well-known/jwks.json` |
+| `CORS_ORIGINS` | Defaults to existing `APP_ORIGIN`; override with the real frontend HTTPS origin once the portal exists |
+| `WORKER_BASE_URL` | Defaults by replacing `nodaltra-api` with `nodaltra-accounting-api` in the existing `APP_ORIGIN` |
 
-The preflight verifies the Hyperdrive configuration name, origin host and database against `ACCOUNTING_DATABASE_URL`; it refuses to reuse the existing shared `nodaltra-postgres` Hyperdrive. It also verifies the private R2 bucket exists and refuses to proceed if R2 is not enabled or the bucket is missing.
+The workflow deliberately sets `ACCOUNTING_ALLOW_SHARED_HYPERDRIVE=true` because this is the only Hyperdrive already provisioned in the connected Cloudflare account. If a separate accounting Hyperdrive is provisioned later, remove the shared override and set its ID.
 
-## Required Cloudflare resource state
+## Runtime role gate
 
-1. Enable R2 for the account in the Cloudflare Dashboard. The current API response is error 10042 (“Please enable R2 through the Cloudflare Dashboard”); this is an account-level prerequisite, not something the repository can bypass.
-2. Create the private bucket `nodaltra-accounting-documents`. Do not enable public bucket access or an `r2.dev` public domain.
-3. Provision a **separate, empty PostgreSQL database** for accounting. Do not reuse `nodaltra-postgres` or another application's Supabase database.
-4. Create Hyperdrive named `nodaltra-accounting-postgres` pointing at that dedicated database, with TLS enabled. Store only its opaque ID in the GitHub Environment variable. The direct migration URL must resolve to the same origin host and database; the preflight verifies that match.
-5. Configure the production identity provider and CORS origin. The values must be the real production issuer/audience/JWKS and real frontend origin—not example placeholders.
-6. Create the GitHub Environment `production`; enable required reviewers / deployment protection if the owner wants an approval gate. Add the secrets and variables in the tables above.
+The Hyperdrive login currently reports as `nodaltra_app`. Migration 0007:
+1. Creates a non-login stub role in ephemeral CI when the runtime login is not present.
+2. Fails if the real `nodaltra_app` login is SUPERUSER or BYPASSRLS.
+3. Grants membership in `nodaltra_api_runtime`.
 
-## What the workflow does
+Every API transaction executes `SET LOCAL ROLE nodaltra_api_runtime` before queries. The migration test verifies the role is neither privileged nor able to post journals directly.
 
-1. Validates the Cloudflare account token and dedicated Hyperdrive.
-2. Confirms the migration URL points to the same dedicated Postgres origin/database, uses TLS, and has an empty schema on first bootstrap.
-3. Checks that the private R2 bucket exists.
-4. Renders the Wrangler configuration from environment variables without printing secret values.
-5. Runs API typecheck and unit tests, then Wrangler dry-run.
-6. Applies migrations in order with a ledger and SHA-256 checksum protection. It refuses to bootstrap a non-empty untracked database or modify the checksum of an already applied migration.
-7. Deploys the Worker and checks `/health/live` and `/health/ready`.
+## Deployment workflow
 
-The migration step is intended for a newly provisioned, dedicated, empty database. Backups and restore procedures are still required before any real customer data is accepted.
+`.github/workflows/deploy-accounting-api.yml` is manual only and requires `confirm_production=true`. Steps:
 
-## Hard launch gates that remain open
+1. Read the existing Hyperdrive and plain-text Supabase Auth settings; verify direct migration URL host/port/database match.
+2. Render Wrangler config locally; do not print or retrieve secret values.
+3. Run TypeScript checks and API unit tests.
+4. Run `wrangler deploy --dry-run`.
+5. Apply SQL migrations with a SHA-256 ledger.
+6. Refuse first-time bootstrap if NODALTRA-owned schemas already contain tables without the ledger. This is a hard stop for reconciliation, not an invitation to force a migration.
+7. Verify the expected schema and RLS coverage.
+8. Deploy Worker and check `/health/live` and `/health/ready`.
 
-- [ ] Import and verify all 80 original v4 and 26 original Trust ZIP contents in GitHub (the working migrations in this branch are not a substitute for the full original source archive).
-- [ ] Reconcile the complete original 98-path / 105-operation OpenAPI contract with the currently consolidated contract.
-- [ ] Implement and review all business modules, including journal workflows, close, tax, payroll, bank/CFDI and integrations.
-- [ ] Add a customer/accountant UI; the current repository contains an API foundation, not a full portal.
-- [ ] Integrate malware scanning and a reviewed accept/reject workflow. Current uploads remain quarantined.
-- [ ] Add accounting golden tests (balanced entries, period close, reversals, duplicate invoices, rounding, tax rules, reconciliation) and an accountant-reviewed test corpus.
-- [ ] Add API contract/integration/E2E tests, backup/restore drill, security review/penetration testing, monitoring and incident runbooks.
-- [ ] Verify actual OIDC claims, role provisioning, secret rotation and production CORS from a real staging environment.
-- [ ] Complete a controlled staging deployment before production.
+The direct migration URL and Hyperdrive must point to the exact same Postgres origin. Do not change this workflow to use a different database or privileged runtime connection without a fresh review.
 
-**Release rule:** a green CI run proves the foundation slice and the tested migration path only. It does not certify tax correctness, full accounting workflows, regulatory compliance or production readiness. Do not onboard customers or accept operational accounting records until the open launch gates are closed.
+## Remaining release gates
+
+- [ ] Confirm the live NODALTRA application schemas are empty or reconcile their existing tables/migrations. The automated runner refuses untracked pre-existing application schemas.
+- [ ] Verify the actual `nodaltra_app` role flags in Supabase; migration 0007 fails closed if it is SUPERUSER/BYPASSRLS.
+- [ ] Verify GitHub Environment secrets exist and are valid; they cannot be read back after creation.
+- [ ] Deploy to staging and run authenticated end-to-end workflows.
+- [ ] Add a customer/accountant portal; current work is API only.
+- [ ] Implement antimalware scanning, document review and acceptance controls.
+- [ ] Add accounting golden tests (balanced entries, close, reversals, duplicate invoices, rounding, tax rules, reconciliation) and accountant-reviewed cases.
+- [ ] Implement remaining accounting modules and SAT/CFDI/bank/IMSS/payroll integrations.
+- [ ] Complete backup/restore drill, penetration test, monitoring and incident runbooks.
+- [ ] Complete full source ZIP import and OpenAPI reconciliation.
+
+**Release rule:** green CI proves only the tested foundation. It does not certify tax/accounting correctness, the full module set, compliance or operational readiness. Do not onboard customers or use real taxpayer documents until the remaining release gates are closed.
