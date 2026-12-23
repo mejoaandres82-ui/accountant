@@ -56,6 +56,8 @@ jobs:
         run: npx wrangler deploy --dry-run
       - name: Apply checksummed migrations to the dedicated empty accounting database
         run: bash scripts/apply-migrations.sh
+      - name: Grant and verify least-privilege API runtime role
+        run: bash scripts/bootstrap-runtime-role.sh
       - name: Assert production schema and RLS coverage (read-only)
         run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/schema-assertions.sql
       - name: Deploy Worker
