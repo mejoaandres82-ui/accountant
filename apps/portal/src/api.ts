@@ -121,6 +121,7 @@ export interface NewDocumentReference {
   displayName: string;
   legalEntityId: string;
   documentType: string;
+  taskId?: string;
 }
 
 export async function registerDocumentReference(
@@ -146,6 +147,82 @@ export async function registerDocumentReference(
         "Idempotency-Key": crypto.randomUUID()
       },
       body: JSON.stringify(reference)
+    }
+  );
+}
+
+export interface ClientTask {
+  id: string;
+  legal_entity_id: string;
+  task_key: string;
+  title: string;
+  description: string;
+  document_type: string;
+  status: "requested" | "submitted" | "accepted" | "needs_correction" | "waived";
+  document_reference_id: string | null;
+  due_at: string | null;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  response_note: string | null;
+  client_email?: string;
+  created_at: string;
+}
+
+export async function createClientInvitation(
+  token: string,
+  organizationId: string,
+  invitation: { email: string; legalEntityId: string }
+): Promise<{
+  invitationId: string;
+  invitationToken: string;
+  email: string;
+  expiresAt: string;
+  checklistCount: number;
+  delivery: string;
+  message: string;
+}> {
+  return request(
+    `/api/v1/orgs/${encodeURIComponent(organizationId)}/client-invitations`,
+    token,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(invitation) }
+  );
+}
+
+export async function acceptClientInvitation(token: string, invitationToken: string): Promise<{
+  accepted: boolean;
+  organizationId: string;
+  legalEntityId: string;
+  organizationName: string;
+  message: string;
+}> {
+  return request("/api/v1/client-invitations/accept", token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: invitationToken })
+  });
+}
+
+export async function getClientTasks(token: string, organizationId: string): Promise<ClientTask[]> {
+  const data = await request<{ tasks?: ClientTask[] }>(
+    `/api/v1/orgs/${encodeURIComponent(organizationId)}/client-tasks`, token
+  );
+  return data.tasks ?? [];
+}
+
+export async function reviewClientTask(
+  token: string,
+  organizationId: string,
+  taskId: string,
+  decision: "accept" | "request_correction",
+  note?: string
+): Promise<void> {
+  await request(
+    `/api/v1/orgs/${encodeURIComponent(organizationId)}/client-tasks/${encodeURIComponent(taskId)}`,
+    token,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision, note })
     }
   );
 }

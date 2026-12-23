@@ -7,15 +7,15 @@
 - API Cloudflare Worker con autenticación OIDC/JWKS, contexto de organización y autorización basada en membresía/permisos.
 - Descubrimiento de membresías y entidades legales.
 - API de documentos: referencias HTTPS privadas al almacenamiento del cliente, listado filtrado y consulta de metadatos con permisos `document.read` / `document.read_own`.
-- Portal web en `apps/portal`: login OIDC/PKCE configurable, selector de organización/entidad, workbench documental, detalle y registro de referencias externas sin transferir archivos.
-- Migraciones PostgreSQL 0001–0007, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
+- Portal web en `apps/portal`: login OIDC/PKCE, workbench documental y circuito de alta de clientes por enlace de un solo uso, checklist inicial de 7 documentos, recepción por referencia externa y revisión del despacho.
+- Migraciones PostgreSQL 0001–0008, incluyendo Continuous Update Intelligence (M27), Day Zero / ciclo de negocio (M28) y base de seguridad/runtime.
 - Pruebas PostgreSQL 17 de migraciones, esquema, RLS, aislamiento entre tenants y auditoría append-only.
-- Pruebas unitarias y typecheck de la API.
+- Pruebas unitarias y typecheck de la API, más assertions PostgreSQL para invitaciones, RLS y privilegios mínimos.
 - Workflow de despliegue manual protegido por preflight de base dedicada, Hyperdrive y OIDC; R2 está fuera del alcance activo.
 
 ## Qué no está terminado
 
-El portal actual es una primera superficie documental, no el sistema contable completo. Faltan la provisión de usuarios/organizaciones, verificación del acceso a referencias, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad, base dedicada, Hyperdrive y hosting de producción aún no están conectados. R2 está deliberadamente desactivado y no es requisito del primer modo: el cliente conserva los archivos en su proveedor y Accountant OS registra únicamente referencias y metadatos. No usar enlaces públicos ni cargar datos reales hasta cerrar las puertas de identidad, base de datos, permisos y privacidad.
+El portal actual es una primera superficie documental, no el sistema contable completo. El onboarding de clientes por invitación y checklist documental ya tiene una implementación en revisión. Todavía faltan la provisión inicial de la organización y del personal del despacho, envío automático de correo/WhatsApp, recordatorios programados, verificación de permisos del proveedor de archivos, OCR/lectura documental, contabilización/asientos, cierres, impuestos, nómina y conectores SAT/CFDI/bancos/IMSS. La identidad real, base dedicada, Hyperdrive y hosting de producción aún no están conectados. El envío de invitaciones se realiza copiando el enlace o abriendo WhatsApp; no se afirma que exista un servicio de correo automático. R2 está deliberadamente desactivado y no es requisito del primer modo: el cliente conserva los archivos en su proveedor y Accountant OS registra únicamente referencias y metadatos. No usar enlaces públicos ni cargar datos reales hasta cerrar las puertas de identidad, base de datos, permisos y privacidad.
 
 ## Fuentes y especificaciones
 

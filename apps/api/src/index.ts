@@ -3,6 +3,13 @@ import { assertUuid, getDb } from "./db";
 import { errorResponse, HttpError } from "./errors";
 import { parseDocumentListQuery } from "./document-query";
 import { parseExternalDocumentReference } from "./external-document-reference";
+import {
+  CLIENT_ONBOARDING_TASKS,
+  createClientInvitationToken,
+  hashClientInvitationToken,
+  parseClientInvitation,
+  parseClientTaskDecision
+} from "./client-workflow";
 import type { Env } from "./types";
 
 function json(data: unknown, status = 200): Response {
@@ -25,7 +32,7 @@ function withSecurityHeaders(response: Response, request: Request, env: Env): Re
   if (origin && allowedOrigins(env).has(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
-    headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    headers.set("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
     headers.set("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key,X-Request-Id");
     headers.set("Access-Control-Max-Age", "600");
   }
@@ -63,17 +70,131 @@ async function listLegalEntities(request: Request, env: Env, orgId: string): Pro
   const auth = await authenticate(request, env);
   const organizationId = assertUuid(orgId);
   const entities = await getDb(env).begin(async (tx) => {
-    await tx.unsafe("SELECT * FROM platform.establish_request_context($1::uuid,$2)", [organizationId, auth.subject]);
-    const permission = await tx.unsafe("SELECT platform.has_permission('legal_entity.read') AS allowed");
-    if (permission[0]?.allowed !== true) {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+    const permissions = await tx.unsafe(
+      "SELECT platform.has_permission('legal_entity.read') AS can_read_all, platform.has_permission('legal_entity.read_own') AS can_read_own"
+    );
+    const canReadAll = permissions[0]?.can_read_all === true;
+    const canReadOwn = permissions[0]?.can_read_own === true;
+    if (!canReadAll && !canReadOwn) {
       throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to view legal entities.");
     }
+    const scopes = ctx.scopes && typeof ctx.scopes === "object" ? ctx.scopes as Record<string, unknown> : {};
+    const allowedEntityIds = Array.isArray(scopes.legalEntityIds)
+      ? scopes.legalEntityIds.filter((value): value is string => typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value))
+      : [];
+    if (!canReadAll && allowedEntityIds.length === 0) return [];
     return tx.unsafe(
-      "SELECT id,legal_name,rfc,entity_type,tax_regime_code,tax_postal_code,country_code,functional_currency,accounting_framework,status,effective_from,effective_to FROM tenancy.legal_entities WHERE organization_id=$1::uuid ORDER BY legal_name",
-      [organizationId]
+      "SELECT id,legal_name,rfc,entity_type,tax_regime_code,tax_postal_code,country_code,functional_currency,accounting_framework,status,effective_from,effective_to FROM tenancy.legal_entities WHERE organization_id=$1::uuid AND ($2::boolean OR id=ANY($3::uuid[])) ORDER BY legal_name",
+      [organizationId, canReadAll, allowedEntityIds]
     );
   });
   return json({ organizationId, legalEntities: entities });
+}
+
+
+async function createClientInvitation(request: Request, env: Env, orgId: string, traceId: string): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  let body: unknown;
+  try { body = await request.json(); }
+  catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
+  const input = parseClientInvitation(body);
+  const invitationToken = createClientInvitationToken();
+  const tokenHash = await hashClientInvitationToken(invitationToken);
+  const invitationId = crypto.randomUUID();
+  const dueAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+  await getDb(env).begin(async (tx) => {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+    const permission = await tx.unsafe("SELECT platform.has_permission('client.invite') AS allowed");
+    if (permission[0]?.allowed !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "Only authorized practice staff can invite a client.");
+    }
+    const entity = await tx.unsafe(
+      "SELECT id FROM tenancy.legal_entities WHERE organization_id=$1::uuid AND id=$2::uuid AND status='active'",
+      [organizationId, input.legalEntityId]
+    );
+    if (!entity.length) throw new HttpError(404, "LEGAL_ENTITY_NOT_FOUND", "The active legal entity was not found in this organization.");
+
+    await tx.unsafe(
+      "INSERT INTO practice.client_access_invitations (id,organization_id,legal_entity_id,email,token_hash,status,expires_at,created_by) VALUES ($1::uuid,$2::uuid,$3::uuid,$4::citext,$5,'pending',$6::timestamptz,$7::uuid)",
+      [invitationId, organizationId, input.legalEntityId, input.email, tokenHash, expiresAt, ctx.user_id]
+    );
+    for (const task of CLIENT_ONBOARDING_TASKS) {
+      await tx.unsafe(
+        "INSERT INTO practice.client_request_tasks (organization_id,invitation_id,legal_entity_id,task_key,title,description,document_type,status,due_at,created_by) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,'requested',$8::timestamptz,$9::uuid)",
+        [organizationId, invitationId, input.legalEntityId, task.taskKey, task.title, task.description, task.documentType, dueAt, ctx.user_id]
+      );
+    }
+    const metadata = JSON.stringify({
+      legalEntityId: input.legalEntityId,
+      checklistCount: CLIENT_ONBOARDING_TASKS.length,
+      expiresAt
+    });
+    await tx.unsafe(
+      "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,after_hash,trace_id,metadata) VALUES ($1::uuid,'user',$2,'client.invitation_created','client_invitation',$3::uuid,$4,$5::uuid,$6::jsonb)",
+      [organizationId, String(ctx.user_id), invitationId, tokenHash, traceId, metadata]
+    );
+    await tx.unsafe(
+      "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) VALUES ($1::uuid,'client_invitation',$2::uuid,'client.invitation.created',$3::jsonb,now(),0)",
+      [organizationId, invitationId, JSON.stringify({ invitationId, recipientEmail: input.email, legalEntityId: input.legalEntityId, expiresAt })]
+    );
+    await tx.unsafe(
+      "INSERT INTO security.events (organization_id,actor_type,actor_id,event_type,severity,outcome,object_ref,trace_id,metadata) VALUES ($1::uuid,'user',$2,'CLIENT_INVITATION_CREATED','INFO','SUCCESS',$3,$4::uuid,$5::jsonb)",
+      [organizationId, String(ctx.user_id), invitationId, traceId, JSON.stringify({ legalEntityId: input.legalEntityId, checklistCount: CLIENT_ONBOARDING_TASKS.length })]
+    );
+  });
+
+  return json({
+    invitationId,
+    invitationToken,
+    email: input.email,
+    expiresAt,
+    checklistCount: CLIENT_ONBOARDING_TASKS.length,
+    delivery: "copy_link_or_whatsapp",
+    message: "Invitation created. Share the one-time link with the invited email address; the token is not stored in plaintext."
+  }, 201);
+}
+
+async function acceptClientInvitation(request: Request, env: Env, traceId: string): Promise<Response> {
+  const auth = await authenticate(request, env);
+  if (!auth.email || !auth.emailVerified) {
+    throw new HttpError(403, "VERIFIED_EMAIL_REQUIRED", "Sign in with the exact email address from the invitation and verify that email with your identity provider.");
+  }
+  let body: unknown;
+  try { body = await request.json(); }
+  catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "INVALID_INVITATION_TOKEN", "A valid invitation token is required.");
+  }
+  const token = (body as Record<string, unknown>).token;
+  if (typeof token !== "string") throw new HttpError(400, "INVALID_INVITATION_TOKEN", "A valid invitation token is required.");
+  const tokenHash = await hashClientInvitationToken(token);
+  const rows = await getDb(env).unsafe(
+    "SELECT * FROM platform.accept_client_invitation($1,$2,$3,$4,$5::uuid)",
+    [tokenHash, auth.subject, auth.email, auth.displayName ?? auth.email, traceId]
+  );
+  const accepted = rows[0];
+  if (!accepted) throw new HttpError(403, "INVITATION_NOT_ACCEPTED", "The invitation could not be accepted.");
+  return json({
+    accepted: true,
+    organizationId: accepted.organization_id,
+    legalEntityId: accepted.legal_entity_id,
+    organizationName: accepted.organization_name,
+    message: "Your secure client access is active."
+  }, 200);
 }
 
 async function listDocuments(request: Request, env: Env, orgId: string, traceId: string): Promise<Response> {
@@ -248,6 +369,7 @@ async function getDocument(request: Request, env: Env, orgId: string, documentId
   });
 }
 
+
 async function registerDocumentReference(request: Request, env: Env, orgId: string, traceId: string): Promise<Response> {
   const auth = await authenticate(request, env);
   const organizationId = assertUuid(orgId);
@@ -257,11 +379,8 @@ async function registerDocumentReference(request: Request, env: Env, orgId: stri
   }
 
   let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required.");
-  }
+  try { body = await request.json(); }
+  catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
   const reference = parseExternalDocumentReference(body);
   const requestHash = await hashCanonicalValue(reference);
   const documentId = crypto.randomUUID();
@@ -274,17 +393,16 @@ async function registerDocumentReference(request: Request, env: Env, orgId: stri
     const ctx = contextRows[0];
     if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
 
-    const permission = await tx.unsafe("SELECT platform.has_permission('document.create') AS allowed");
-    if (permission[0]?.allowed !== true) {
+    const permissions = await tx.unsafe(
+      "SELECT platform.has_permission('document.create') AS can_create, platform.has_permission('client.task.manage') AS can_manage_tasks, platform.has_permission('client.task.read_own') AS is_client"
+    );
+    if (permissions[0]?.can_create !== true) {
       throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to register document references.");
     }
-
-    if (reference.legalEntityId) {
-      const entity = await tx.unsafe(
-        "SELECT id FROM tenancy.legal_entities WHERE organization_id=$1::uuid AND id=$2::uuid",
-        [organizationId, reference.legalEntityId]
-      );
-      if (!entity.length) throw new HttpError(404, "LEGAL_ENTITY_NOT_FOUND", "The legal entity was not found in this organization.");
+    const isClient = permissions[0]?.is_client === true;
+    const canManageTasks = permissions[0]?.can_manage_tasks === true;
+    if (isClient && !reference.taskId) {
+      throw new HttpError(400, "CLIENT_TASK_REQUIRED", "Choose one of the requested checklist items before submitting a document.");
     }
 
     const existing = await tx.unsafe(
@@ -296,6 +414,36 @@ async function registerDocumentReference(request: Request, env: Env, orgId: stri
         throw new HttpError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key was already used for a different reference.");
       }
       return { id: existing[0]!.id, replay: true };
+    }
+
+    let linkedTask: Record<string, unknown> | null = null;
+    if (reference.taskId) {
+      const taskRows = await tx.unsafe(
+        "SELECT id,legal_entity_id,document_type,status,assigned_client_user_id,document_reference_id FROM practice.client_request_tasks WHERE organization_id=$1::uuid AND id=$2::uuid FOR UPDATE",
+        [organizationId, reference.taskId]
+      );
+      linkedTask = taskRows[0] ?? null;
+      if (!linkedTask) throw new HttpError(404, "CLIENT_TASK_NOT_FOUND", "The requested checklist item was not found.");
+      if (!canManageTasks && String(linkedTask.assigned_client_user_id) !== String(ctx.user_id)) {
+        throw new HttpError(403, "CLIENT_TASK_FORBIDDEN", "You can only submit documents for tasks assigned to your account.");
+      }
+      if (String(linkedTask.legal_entity_id) !== String(reference.legalEntityId)) {
+        throw new HttpError(403, "CLIENT_TASK_ENTITY_MISMATCH", "The selected legal entity does not match this checklist item.");
+      }
+      if (String(linkedTask.document_type) !== reference.documentType) {
+        throw new HttpError(400, "CLIENT_TASK_DOCUMENT_TYPE_MISMATCH", "Choose the document type requested by this checklist item.");
+      }
+      if (linkedTask.status !== "requested" && linkedTask.status !== "needs_correction") {
+        throw new HttpError(409, "CLIENT_TASK_NOT_SUBMITTABLE", "This checklist item is not waiting for a document.");
+      }
+    }
+
+    if (reference.legalEntityId) {
+      const entity = await tx.unsafe(
+        "SELECT id FROM tenancy.legal_entities WHERE organization_id=$1::uuid AND id=$2::uuid",
+        [organizationId, reference.legalEntityId]
+      );
+      if (!entity.length) throw new HttpError(404, "LEGAL_ENTITY_NOT_FOUND", "The legal entity was not found in this organization.");
     }
 
     const inserted = await tx.unsafe(
@@ -319,19 +467,25 @@ async function registerDocumentReference(request: Request, env: Env, orgId: stri
     }
 
     if (!replay) {
+      if (linkedTask) {
+        await tx.unsafe(
+          "UPDATE practice.client_request_tasks SET status='submitted',document_reference_id=$3::uuid,submitted_at=now(),updated_at=now(),response_note=NULL,reviewed_at=NULL,reviewed_by=NULL WHERE organization_id=$1::uuid AND id=$2::uuid",
+          [organizationId, reference.taskId, savedId]
+        );
+      }
       await tx.unsafe(
         "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,after_hash,trace_id,metadata) VALUES ($1::uuid,'user',$2,'document.external_reference_registered','document_reference',$3::uuid,$4,$5::uuid,$6::jsonb)",
-        [organizationId, String(ctx.user_id), documentId, requestHash, traceId,
-          JSON.stringify({ sourceProvider: reference.sourceProvider, documentType: reference.documentType, displayName: reference.displayName })]
+        [organizationId, String(ctx.user_id), savedId, requestHash, traceId,
+          JSON.stringify({ sourceProvider: reference.sourceProvider, documentType: reference.documentType, displayName: reference.displayName, taskId: reference.taskId })]
       );
       await tx.unsafe(
         "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) VALUES ($1::uuid,'document_reference',$2::uuid,'document.reference.registered',$3::jsonb,now(),0)",
-        [organizationId, documentId, JSON.stringify({ documentId, sourceProvider: reference.sourceProvider, documentType: reference.documentType, displayName: reference.displayName })]
+        [organizationId, savedId, JSON.stringify({ documentId: savedId, sourceProvider: reference.sourceProvider, documentType: reference.documentType, displayName: reference.displayName, taskId: reference.taskId })]
       );
       await tx.unsafe(
         "INSERT INTO security.events (organization_id,actor_type,actor_id,event_type,severity,outcome,object_ref,trace_id,metadata) VALUES ($1::uuid,'user',$2,'DOCUMENT_REFERENCE_REGISTERED','INFO','SUCCESS',$3,$4::uuid,$5::jsonb)",
-        [organizationId, String(ctx.user_id), documentId, traceId,
-          JSON.stringify({ sourceProvider: reference.sourceProvider, documentType: reference.documentType })]
+        [organizationId, String(ctx.user_id), savedId, traceId,
+          JSON.stringify({ sourceProvider: reference.sourceProvider, documentType: reference.documentType, taskId: reference.taskId })]
       );
     }
 
@@ -340,6 +494,7 @@ async function registerDocumentReference(request: Request, env: Env, orgId: stri
 
   return json({
     documentId: result.id,
+    taskId: reference.taskId,
     status: "pending_review",
     sourceType: "external_reference",
     storageMode: "customer_managed",
@@ -347,6 +502,77 @@ async function registerDocumentReference(request: Request, env: Env, orgId: stri
     idempotentReplay: result.replay,
     message: "Reference registered. The file remains in your own storage; Accountant OS has not copied or scanned it."
   }, result.replay ? 200 : 201);
+}
+
+async function listClientTasks(request: Request, env: Env, orgId: string): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const rows = await getDb(env).begin(async (tx) => {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+    const permissions = await tx.unsafe(
+      "SELECT platform.has_permission('client.task.manage') AS can_manage, platform.has_permission('client.task.read_own') AS can_read_own"
+    );
+    const canManage = permissions[0]?.can_manage === true;
+    if (!canManage && permissions[0]?.can_read_own !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to view client checklist items.");
+    }
+    return tx.unsafe(
+      "SELECT t.id,t.legal_entity_id,t.task_key,t.title,t.description,t.document_type,t.status,t.document_reference_id,t.due_at,t.submitted_at,t.reviewed_at,t.response_note,t.created_at,i.email::text AS client_email FROM practice.client_request_tasks t JOIN practice.client_access_invitations i ON i.organization_id=t.organization_id AND i.id=t.invitation_id WHERE t.organization_id=$1::uuid AND ($2::boolean OR t.assigned_client_user_id=$3::uuid) ORDER BY CASE WHEN t.status='needs_correction' THEN 0 WHEN t.status='submitted' THEN 1 WHEN t.status='requested' THEN 2 WHEN t.status='accepted' THEN 3 ELSE 4 END,t.due_at NULLS LAST,t.created_at",
+      [organizationId, canManage, ctx.user_id]
+    );
+  });
+  return json({ organizationId, tasks: rows });
+}
+
+async function reviewClientTask(request: Request, env: Env, orgId: string, taskIdRaw: string, traceId: string): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const taskId = assertUuid(taskIdRaw);
+  let body: unknown;
+  try { body = await request.json(); }
+  catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
+  const decision = parseClientTaskDecision(body);
+  const updated = await getDb(env).begin(async (tx) => {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+    const permission = await tx.unsafe("SELECT platform.has_permission('client.task.manage') AS allowed");
+    if (permission[0]?.allowed !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "Only authorized practice staff can review client checklist items.");
+    }
+    const rows = await tx.unsafe(
+      "SELECT id,status FROM practice.client_request_tasks WHERE organization_id=$1::uuid AND id=$2::uuid FOR UPDATE",
+      [organizationId, taskId]
+    );
+    const task = rows[0];
+    if (!task) throw new HttpError(404, "CLIENT_TASK_NOT_FOUND", "The checklist item was not found.");
+    if (task.status !== "submitted" && task.status !== "needs_correction") {
+      throw new HttpError(409, "CLIENT_TASK_NOT_READY_FOR_REVIEW", "Only submitted checklist items can be reviewed.");
+    }
+    const status = decision.decision === "accept" ? "accepted" : "needs_correction";
+    const result = await tx.unsafe(
+      "UPDATE practice.client_request_tasks SET status=$3,reviewed_at=now(),reviewed_by=$4::uuid,response_note=$5,updated_at=now() WHERE organization_id=$1::uuid AND id=$2::uuid RETURNING id,status,reviewed_at,response_note",
+      [organizationId, taskId, status, ctx.user_id, decision.note]
+    );
+    await tx.unsafe(
+      "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata) VALUES ($1::uuid,'user',$2,$3,'client_request_task',$4::uuid,$5::uuid,$6::jsonb)",
+      [organizationId, String(ctx.user_id), decision.decision === "accept" ? "client.task.accepted" : "client.task.correction_requested", taskId, traceId, JSON.stringify({ status, note: decision.note })]
+    );
+    await tx.unsafe(
+      "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) VALUES ($1::uuid,'client_request_task',$2::uuid,$3,$4::jsonb,now(),0)",
+      [organizationId, taskId, decision.decision === "accept" ? "client.task.accepted" : "client.task.correction_requested", JSON.stringify({ taskId, status, note: decision.note })]
+    );
+    return result[0];
+  });
+  return json({ task: updated });
 }
 
 async function binaryUploadDisabled(): Promise<Response> {
@@ -378,6 +604,25 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return json({ status: "ready", dependencies: { database: "reachable" }, traceId });
   }
   if (request.method === "GET" && url.pathname === "/api/v1/me") return getMemberships(request, env);
+
+  if (request.method === "POST" && url.pathname === "/api/v1/client-invitations/accept") {
+    return acceptClientInvitation(request, env, traceId);
+  }
+
+  const invitationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-invitations$/);
+  if (request.method === "POST" && invitationMatch) {
+    return createClientInvitation(request, env, invitationMatch[1]!, traceId);
+  }
+
+  const tasksListMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-tasks$/);
+  if (request.method === "GET" && tasksListMatch) {
+    return listClientTasks(request, env, tasksListMatch[1]!);
+  }
+
+  const taskReviewMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-tasks\/([^/]+)$/);
+  if (request.method === "PATCH" && taskReviewMatch) {
+    return reviewClientTask(request, env, taskReviewMatch[1]!, taskReviewMatch[2]!, traceId);
+  }
 
   const entityMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/legal-entities$/);
   if (request.method === "GET" && entityMatch) return listLegalEntities(request, env, entityMatch[1]!);

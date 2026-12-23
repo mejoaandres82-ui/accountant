@@ -25,6 +25,28 @@ describe("customer-managed document references", () => {
     }
   });
 
+  it("binds a customer-managed reference to an optional client request task", () => {
+    const taskId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    expect(parseExternalDocumentReference({
+      sourceUrl: "https://drive.google.com/file/d/abc/view",
+      displayName: "Estado de cuenta",
+      documentType: "bank_statement",
+      legalEntityId: entityId,
+      taskId
+    })).toMatchObject({ taskId, legalEntityId: entityId, documentType: "bank_statement" });
+
+    expect(parseExternalDocumentReference({
+      sourceUrl: "https://drive.google.com/file/d/abc/view",
+      displayName: "Factura",
+      documentType: "invoice"
+    })).toMatchObject({ taskId: null });
+    expect(() => parseExternalDocumentReference({
+      sourceUrl: "https://drive.google.com/file/d/abc/view",
+      displayName: "Factura",
+      taskId: "not-a-uuid"
+    })).toThrowError(expect.objectContaining({ code: "INVALID_CLIENT_TASK_ID" }));
+  });
+
   it("rejects HTTP, credentials, custom ports and fragments", () => {
     const invalid = [
       "http://drive.google.com/file/d/abc",

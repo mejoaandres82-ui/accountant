@@ -5,6 +5,11 @@ import {
   getLegalEntities,
   getOrganizations,
   registerDocumentReference,
+  createClientInvitation,
+  acceptClientInvitation,
+  getClientTasks,
+  reviewClientTask,
+  type ClientTask,
   type AccountingDocument,
   type DocumentDetail,
   type DocumentFilters,
@@ -26,6 +31,15 @@ let documents: AccountingDocument[] = [];
 let nextCursor: string | null = null;
 let hasMore = false;
 let loading = false;
+let clientTasks: ClientTask[] = [];
+let activeOrganizationRole = "";
+let invitationAcceptedNotice = "";
+const pendingInviteKey = "nodaltra:pending-client-invite";
+const inviteFromUrl = new URLSearchParams(window.location.search).get("invite");
+if (inviteFromUrl && /^[0-9a-f]{64}$/i.test(inviteFromUrl)) {
+  window.sessionStorage.setItem(pendingInviteKey, inviteFromUrl);
+  window.history.replaceState({}, document.title, window.location.pathname);
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -53,7 +67,8 @@ function showLoading(value: boolean): void {
   const sourceUrl = document.querySelector<HTMLInputElement>("#source-url")?.value.trim() ?? "";
   const displayName = document.querySelector<HTMLInputElement>("#display-name")?.value.trim() ?? "";
   if (refresh) refresh.disabled = value;
-  if (submit) submit.disabled = value || !sourceUrl || !displayName;
+  const taskId = root!.querySelector<HTMLSelectElement>("#task-select")?.value ?? "";
+  if (submit) submit.disabled = value || !sourceUrl || !displayName || (isClientPortal() && !taskId);
 }
 
 function renderLogin(message?: string): void {
@@ -73,7 +88,7 @@ function renderLogin(message?: string): void {
           <span class="status-dot"></span>
           <p class="eyebrow">ACCESO SEGURO</p>
           <h2>Bienvenido</h2>
-          <p class="muted">Ingresa con la identidad de tu despacho.</p>
+          <p class="muted">${window.sessionStorage.getItem(pendingInviteKey) ? "Te han invitado a un espacio privado de cliente. Entra con el correo exacto al que se envió la invitación." : "Ingresa con la identidad autorizada para tu despacho o empresa."}</p>
           <div id="login-notice" class="notice notice--error" ${message ? "" : "hidden"}></div>
           <button id="sign-in" class="button button--primary button--wide" ${authConfigured && apiConfigured ? "" : "disabled"}>
             Continuar con acceso seguro <span aria-hidden="true">↗</span>
@@ -137,6 +152,22 @@ function renderAppShell(userLabel: string): void {
             <div class="field"><label for="entity-select">Entidad legal</label><select id="entity-select"><option value="">Todas las entidades</option></select></div>
             <div class="context-meta"><span class="status-dot"></span><span>Datos aislados por organización</span></div>
           </section>
+          <section class="documents-panel invite-panel" id="client-invite-panel" hidden>
+            <div class="panel-heading"><div><p class="eyebrow">ALTA DE CLIENTE</p><h2>Invitar por un enlace</h2><p class="muted">Un clic crea el acceso privado y una lista inicial de documentos pendientes.</p></div><span class="count-label">7 solicitudes iniciales</span></div>
+            <form id="client-invite-form" class="invite-form">
+              <div class="field"><label for="client-invite-email">Correo del cliente</label><input id="client-invite-email" type="email" autocomplete="email" maxlength="254" placeholder="cliente@empresa.com" required /></div>
+              <div class="field"><label for="client-invite-entity">Entidad legal</label><select id="client-invite-entity" required><option value="">Selecciona una entidad</option></select></div>
+              <button class="button button--primary" id="client-invite-submit" type="submit">Crear invitación ↗</button>
+            </form>
+            <div id="client-invite-result" class="invite-result" hidden></div>
+          </section>
+
+          <section class="documents-panel tasks-panel" id="client-tasks-panel">
+            <div class="panel-heading"><div><p class="eyebrow">FLUJO DE TRABAJO</p><h2 id="client-tasks-title">Solicitudes y pendientes</h2><p class="muted" id="client-tasks-subtitle">El cliente y el despacho trabajan sobre la misma lista.</p></div><button id="refresh-client-tasks" class="button button--secondary">↻ Actualizar</button></div>
+            <div id="client-task-list" class="client-task-list"></div>
+            <div id="client-task-empty" class="empty-state" hidden><span>✓</span><strong>No hay solicitudes pendientes</strong><p>Las nuevas solicitudes aparecerán aquí.</p></div>
+          </section>
+
           <section class="metric-grid">
             <article class="metric-card"><span class="metric-label">REFERENCIAS EN ESTA VISTA</span><strong id="metric-total">—</strong><span class="metric-foot">Registros cargados</span></article>
             <article class="metric-card"><span class="metric-label">PENDIENTES</span><strong id="metric-quarantine">—</strong><span class="metric-foot">Pendientes de escaneo y revisión</span></article>
@@ -150,6 +181,7 @@ function renderAppShell(userLabel: string): void {
               <div class="field field--compact"><label for="type-filter">Tipo</label><select id="type-filter"><option value="">Todos los tipos</option><option value="invoice">Factura</option><option value="receipt">Recibo</option><option value="bank_statement">Estado de cuenta</option><option value="payroll_support">Soporte de nómina</option><option value="contract">Contrato</option><option value="other">Otro</option><option value="unclassified">Sin clasificar</option></select></div>
               <div class="toolbar-spacer"></div>
               <form id="upload-form" class="upload-form">
+                <select id="task-select" aria-label="Solicitud que se está atendiendo"><option value="">Selecciona una solicitud (opcional)</option></select>
                 <input id="source-url" name="sourceUrl" type="url" placeholder="Enlace privado de Drive, OneDrive, SharePoint, Dropbox o Box" aria-label="Enlace privado del documento" required />
                 <input id="display-name" name="displayName" type="text" maxlength="180" placeholder="Nombre del documento" aria-label="Nombre del documento" required />
                 <select id="upload-entity" aria-label="Entidad legal para el documento"><option value="">Entidad sin especificar</option></select>
@@ -180,9 +212,14 @@ function renderAppShell(userLabel: string): void {
     try { await signOut(); } catch (error) { setMessage(errorMessage(error), "error"); }
   });
   root!.querySelector<HTMLButtonElement>("#refresh-documents")?.addEventListener("click", () => void loadDocuments(false));
+  root!.querySelector<HTMLButtonElement>("#refresh-client-tasks")?.addEventListener("click", () => void loadClientTasks());
+  root!.querySelector<HTMLFormElement>("#client-invite-form")?.addEventListener("submit", onCreateClientInvitation);
+  root!.querySelector<HTMLSelectElement>("#task-select")?.addEventListener("change", onTaskSelected);
   root!.querySelector<HTMLButtonElement>("#close-detail")?.addEventListener("click", closeDetail);
   root!.querySelector<HTMLSelectElement>("#organization-select")?.addEventListener("change", (event) => {
     activeOrganizationId = (event.currentTarget as HTMLSelectElement).value;
+    activeOrganizationRole = organizations.find((org) => org.id === activeOrganizationId)?.role ?? "";
+    configureRoleVisibility();
     void loadOrganization();
   });
   root!.querySelector<HTMLSelectElement>("#entity-select")?.addEventListener("change", (event) => {
@@ -223,7 +260,9 @@ async function loadOrganizations(): Promise<void> {
     return;
   }
   activeOrganizationId = organizations[0]!.id;
+  activeOrganizationRole = organizations[0]!.role;
   select.value = activeOrganizationId;
+  configureRoleVisibility();
   await loadOrganization();
 }
 
@@ -235,17 +274,48 @@ async function loadOrganization(): Promise<void> {
       getLegalEntities(accessToken, activeOrganizationId)
     ]);
     legalEntities = entities;
-    activeEntityId = "";
+    activeEntityId = isClientPortal() && entities.length === 1 ? entities[0]!.id : "";
     const entityOptions = legalEntities.map((entity) => ({ value: entity.id, label: entity.legal_name }));
     const entitySelect = root!.querySelector<HTMLSelectElement>("#entity-select");
     const uploadEntity = root!.querySelector<HTMLSelectElement>("#upload-entity");
     if (entitySelect) fillSelect(entitySelect, entityOptions, "Todas las entidades");
-    if (uploadEntity) fillSelect(uploadEntity, entityOptions, "Entidad sin especificar");
-    await loadDocuments(false);
-    setMessage("");
+    if (uploadEntity) fillSelect(uploadEntity, entityOptions, isClientPortal() ? "Entidad asignada" : "Entidad sin especificar");
+    if (isClientPortal() && uploadEntity && entities.length === 1) {
+      uploadEntity.value = entities[0]!.id;
+      uploadEntity.disabled = true;
+    } else if (uploadEntity) {
+      uploadEntity.disabled = false;
+    }
+    const inviteEntity = root!.querySelector<HTMLSelectElement>("#client-invite-entity");
+    if (inviteEntity) fillSelect(inviteEntity, entityOptions, "Selecciona una entidad");
+    await Promise.all([loadDocuments(false), loadClientTasks()]);
+    const welcomeNotice = invitationAcceptedNotice;
+    invitationAcceptedNotice = "";
+    setMessage(welcomeNotice, welcomeNotice ? "success" : "info");
   } catch (error) {
     setMessage(errorMessage(error), "error");
   }
+}
+
+function isClientPortal(): boolean {
+  return activeOrganizationRole === "client_portal";
+}
+
+function canManageClientTasks(): boolean {
+  return ["owner", "admin", "accountant", "reviewer"].includes(activeOrganizationRole);
+}
+
+function configureRoleVisibility(): void {
+  const invitePanel = root!.querySelector<HTMLElement>("#client-invite-panel");
+  if (invitePanel) invitePanel.hidden = !["owner", "admin", "accountant"].includes(activeOrganizationRole);
+  const taskTitle = root!.querySelector<HTMLElement>("#client-tasks-title");
+  const taskSubtitle = root!.querySelector<HTMLElement>("#client-tasks-subtitle");
+  if (taskTitle) taskTitle.textContent = isClientPortal() ? "Tu lista de documentos" : "Solicitudes y pendientes de clientes";
+  if (taskSubtitle) taskSubtitle.textContent = isClientPortal()
+    ? "Comparte cada documento desde tu propio Drive o OneDrive. No necesitas enviarlo por correo."
+    : "Revisa lo recibido y solicita correcciones sin perseguir archivos por mensajes.";
+  const taskSelect = root!.querySelector<HTMLSelectElement>("#task-select");
+  if (taskSelect) taskSelect.required = isClientPortal();
 }
 
 function filters(cursor: string | null): DocumentFilters {
@@ -255,6 +325,152 @@ function filters(cursor: string | null): DocumentFilters {
     legalEntityId: activeEntityId,
     cursor
   };
+}
+
+async function loadClientTasks(): Promise<void> {
+  if (!activeOrganizationId) return;
+  try {
+    clientTasks = await getClientTasks(accessToken, activeOrganizationId);
+    renderClientTasks();
+    const taskSelect = root!.querySelector<HTMLSelectElement>("#task-select");
+    if (taskSelect) {
+      const openTasks = clientTasks.filter((task) => task.status === "requested" || task.status === "needs_correction");
+      fillSelect(taskSelect, openTasks.map((task) => ({ value: task.id, label: task.title })), isClientPortal() ? "Selecciona el documento solicitado" : "Vincular a una solicitud (opcional)");
+      if (isClientPortal() && openTasks.length === 1) taskSelect.value = openTasks[0]!.id;
+      onTaskSelected();
+    }
+  } catch (error) {
+    clientTasks = [];
+    renderClientTasks();
+    const taskSelect = root!.querySelector<HTMLSelectElement>("#task-select");
+    if (taskSelect) fillSelect(taskSelect, [], isClientPortal() ? "No hay solicitudes disponibles" : "Vincular a una solicitud (opcional)");
+    if (isClientPortal()) setMessage(errorMessage(error), "error");
+  }
+}
+
+function renderClientTasks(): void {
+  const list = root!.querySelector<HTMLDivElement>("#client-task-list");
+  const empty = root!.querySelector<HTMLDivElement>("#client-task-empty");
+  if (!list) return;
+  list.replaceChildren();
+  if (empty) empty.hidden = clientTasks.length > 0;
+  for (const task of clientTasks) {
+    const card = element("article", "client-task-card");
+    const main = element("div", "client-task-main");
+    main.append(element("strong", "client-task-title", task.title));
+    main.append(element("p", "client-task-description", task.description));
+    const metadata = [typeLabel(task.document_type), task.due_at ? `Vence ${dateLabel(task.due_at)}` : "", task.client_email ?? ""].filter(Boolean).join(" · ");
+    main.append(element("small", "client-task-meta", metadata));
+    if (task.response_note) main.append(element("p", "client-task-note", `Observación del despacho: ${task.response_note}`));
+    const side = element("div", "client-task-side");
+    const labels: Record<string,string> = {
+      requested: "Pendiente del cliente",
+      submitted: "Recibido · En revisión",
+      accepted: "Aceptado",
+      needs_correction: "Requiere corrección",
+      waived: "No aplica"
+    };
+    side.append(element("span", `status-pill status-pill--${task.status}`, labels[task.status] ?? task.status));
+    if (canManageClientTasks() && (task.status === "submitted" || task.status === "needs_correction")) {
+      const actions = element("div", "client-task-actions");
+      const accept = element("button", "button button--primary button--small", "Aceptar");
+      accept.type = "button";
+      accept.addEventListener("click", () => void onReviewClientTask(task.id, "accept"));
+      const correction = element("button", "button button--secondary button--small", "Solicitar corrección");
+      correction.type = "button";
+      correction.addEventListener("click", () => void onReviewClientTask(task.id, "request_correction"));
+      actions.append(accept, correction);
+      side.append(actions);
+    }
+    card.append(main, side);
+    list.append(card);
+  }
+}
+
+async function onReviewClientTask(taskId: string, decision: "accept" | "request_correction"): Promise<void> {
+  let note: string | undefined;
+  if (decision === "request_correction") {
+    const correctionNote = window.prompt("Explica qué debe corregir el cliente:");
+    if (correctionNote === null) return;
+    if (correctionNote.trim().length < 5) {
+      setMessage("La observación debe explicar qué falta o qué debe corregirse (mínimo 5 caracteres).", "error");
+      return;
+    }
+    note = correctionNote.trim();
+  }
+  try {
+    await reviewClientTask(accessToken, activeOrganizationId, taskId, decision, note);
+    setMessage(decision === "accept" ? "Documento aceptado. La solicitud quedó cerrada." : "Corrección solicitada. El cliente verá la observación en su portal.", "success");
+    await loadClientTasks();
+  } catch (error) {
+    setMessage(errorMessage(error), "error");
+  }
+}
+
+async function onCreateClientInvitation(event: SubmitEvent): Promise<void> {
+  event.preventDefault();
+  const email = root!.querySelector<HTMLInputElement>("#client-invite-email")?.value.trim() ?? "";
+  const legalEntityId = root!.querySelector<HTMLSelectElement>("#client-invite-entity")?.value ?? "";
+  if (!email || !legalEntityId) return;
+  const submit = root!.querySelector<HTMLButtonElement>("#client-invite-submit");
+  if (submit) submit.disabled = true;
+  try {
+    const invitation = await createClientInvitation(accessToken, activeOrganizationId, { email, legalEntityId });
+    const link = `${window.location.origin}/?invite=${encodeURIComponent(invitation.invitationToken)}`;
+    const result = root!.querySelector<HTMLDivElement>("#client-invite-result");
+    if (result) {
+      result.replaceChildren();
+      result.hidden = false;
+      result.append(element("strong", undefined, "Invitación lista para compartir"));
+      result.append(element("p", "muted", `Envíala a ${invitation.email}. El enlace vence el ${dateLabel(invitation.expiresAt)} y solo se acepta con ese correo verificado.`));
+      const linkInput = element("input", "invite-link-input") as HTMLInputElement;
+      linkInput.type = "url";
+      linkInput.readOnly = true;
+      linkInput.value = link;
+      linkInput.setAttribute("aria-label", "Enlace de invitación de un solo uso");
+      const controls = element("div", "invite-actions");
+      const copy = element("button", "button button--secondary", "Copiar enlace");
+      copy.type = "button";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          setMessage("Enlace copiado. Compártelo únicamente con el correo invitado.", "success");
+        } catch {
+          linkInput.focus();
+          linkInput.select();
+          setMessage("Seleccionamos el enlace para que lo copies manualmente.", "info");
+        }
+      });
+      const message = `Hola. Te comparto tu acceso seguro a Accountant OS para ${legalEntities.find((entity) => entity.id === legalEntityId)?.legal_name ?? "tu empresa"}. Abre este enlace y entra con ${invitation.email}: ${link}`;
+      const whatsapp = element("a", "button button--primary", "Compartir por WhatsApp ↗") as HTMLAnchorElement;
+      whatsapp.href = `https://wa.me/?text=${encodeURIComponent(message)}`;
+      whatsapp.target = "_blank";
+      whatsapp.rel = "noopener noreferrer";
+      controls.append(copy, whatsapp);
+      result.append(linkInput, controls, element("p", "storage-note", "El enlace es de un solo uso. No lo publiques ni lo reenvíes a otra dirección."));
+    }
+    root!.querySelector<HTMLInputElement>("#client-invite-email")!.value = "";
+    setMessage("Invitación creada. Copia el enlace o compártelo por WhatsApp; todavía no hay envío automático de correo.", "success");
+    await loadClientTasks();
+  } catch (error) {
+    setMessage(errorMessage(error), "error");
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+}
+
+function onTaskSelected(): void {
+  const select = root!.querySelector<HTMLSelectElement>("#task-select");
+  const task = clientTasks.find((item) => item.id === select?.value);
+  if (!task) {
+    onSourceUrlChanged();
+    return;
+  }
+  const entity = root!.querySelector<HTMLSelectElement>("#upload-entity");
+  const type = root!.querySelector<HTMLSelectElement>("#upload-type");
+  if (entity) entity.value = task.legal_entity_id;
+  if (type) type.value = task.document_type;
+  onSourceUrlChanged();
 }
 
 async function loadDocuments(append: boolean): Promise<void> {
@@ -460,7 +676,8 @@ function onSourceUrlChanged(): void {
       ? "No se transferirá el archivo. Solo se registrarán el enlace y sus metadatos."
       : "";
   }
-  if (submit) submit.disabled = loading || !validUrl || !nameValue || nameValue.length > 180;
+  const taskId = root!.querySelector<HTMLSelectElement>("#task-select")?.value ?? "";
+  if (submit) submit.disabled = loading || !validUrl || !nameValue || nameValue.length > 180 || (isClientPortal() && !taskId);
 }
 
 async function onRegisterReference(event: SubmitEvent): Promise<void> {
@@ -470,7 +687,8 @@ async function onRegisterReference(event: SubmitEvent): Promise<void> {
   const displayName = root!.querySelector<HTMLInputElement>("#display-name")?.value.trim() ?? "";
   const legalEntityId = root!.querySelector<HTMLSelectElement>("#upload-entity")?.value ?? "";
   const documentType = root!.querySelector<HTMLSelectElement>("#upload-type")?.value ?? "unclassified";
-  if (!sourceUrl || !displayName) return;
+  const taskId = root!.querySelector<HTMLSelectElement>("#task-select")?.value ?? "";
+  if (!sourceUrl || !displayName || (isClientPortal() && !taskId)) return;
 
   showLoading(true);
   try {
@@ -478,7 +696,8 @@ async function onRegisterReference(event: SubmitEvent): Promise<void> {
       sourceUrl,
       displayName,
       legalEntityId,
-      documentType
+      documentType,
+      ...(taskId ? { taskId } : {})
     });
     setMessage(
       `Referencia registrada: ${result.documentId}. El archivo sigue en ${providerLabel(result.sourceProvider)} y no fue copiado a NODALTRA.`,
@@ -486,10 +705,12 @@ async function onRegisterReference(event: SubmitEvent): Promise<void> {
     );
     root!.querySelector<HTMLInputElement>("#source-url")!.value = "";
     root!.querySelector<HTMLInputElement>("#display-name")!.value = "";
+    const taskSelect = root!.querySelector<HTMLSelectElement>("#task-select");
+    if (taskSelect) taskSelect.value = "";
     const selected = root!.querySelector<HTMLDivElement>("#selected-file");
     if (selected) selected.hidden = true;
     showLoading(false);
-    await loadDocuments(false);
+    await Promise.all([loadDocuments(false), loadClientTasks()]);
   } catch (error) {
     setMessage(errorMessage(error), "error");
   } finally {
@@ -511,6 +732,12 @@ async function boot(): Promise<void> {
       return;
     }
     accessToken = user.access_token;
+    const pendingInvite = window.sessionStorage.getItem(pendingInviteKey);
+    if (pendingInvite) {
+      const accepted = await acceptClientInvitation(accessToken, pendingInvite);
+      window.sessionStorage.removeItem(pendingInviteKey);
+      invitationAcceptedNotice = `Acceso activado para ${accepted.organizationName}. Ya tienes una lista de documentos asignada.`;
+    }
     const userLabel = user.profile.email ?? user.profile.name ?? user.profile.sub ?? "Usuario";
     renderAppShell(userLabel);
     await loadOrganizations();

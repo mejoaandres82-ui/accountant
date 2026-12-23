@@ -28,6 +28,8 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
     return {
       subject: payload.sub,
       ...(typeof payload.email === "string" ? { email: payload.email } : {}),
+      emailVerified: payload.email_verified === true,
+      ...(typeof payload.name === "string" ? { displayName: payload.name } : {}),
       ...(typeof payload.jti === "string" ? { tokenId: payload.jti } : {})
     };
   } catch {

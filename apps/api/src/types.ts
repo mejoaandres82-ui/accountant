@@ -15,6 +15,8 @@ export interface Env {
 export interface AuthContext {
   subject: string;
   email?: string;
+  emailVerified: boolean;
+  displayName?: string;
   tokenId?: string;
 }
 

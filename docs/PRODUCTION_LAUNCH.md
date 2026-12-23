@@ -24,16 +24,16 @@ This mode avoids a separate object-storage bill. It does **not** remove the need
 ## 2. What is implemented
 
 - OIDC/JWKS authentication and server-side organization membership/permission checks.
-- PostgreSQL migrations M27, M28, security foundation and migration 0007 for customer-managed references.
+- PostgreSQL migrations M27, M28, security foundation, 0007 for customer-managed references and 0008 for one-link client onboarding.
 - Reference registration with HTTPS/provider allowlist, tenant validation, legal-entity check, idempotency, audit and outbox.
 - Permission-aware document workbench listing and detail, including external references.
 - Tenant RLS for external reference records.
 - PostgreSQL 17 migration, schema, RLS, tenant-isolation, permission and append-only audit tests.
 - API TypeScript/unit tests and portal TypeScript/build workflow.
-- Portal with OIDC/PKCE, organization/entity selection, reference registration, filters, pagination and detail drawer.
+- Portal with OIDC/PKCE, organization/entity selection, document references, filters/pagination, one-time client invitations, a seven-item checklist, task-linked submissions and staff acceptance/correction actions.
 - Manual Cloudflare Worker deployment with dedicated Hyperdrive/database and OIDC/CORS preflight; no R2 check or binding.
 
-The API does not implement all 28 accounting modules, journal posting, tax calculation/submission, payroll or bank integrations.
+Client onboarding is limited to the initial document-intake checklist. The API does not implement all 28 accounting modules, journal posting, tax calculation/submission, payroll or bank integrations.
 
 ## 3. Deployment requirements (still required)
 
@@ -66,7 +66,7 @@ Never commit these values or paste them into GitHub issues.
 4. Configure a real OIDC provider and register the portal as a public SPA client using Authorization Code + PKCE.
 5. Deploy the portal static build to an HTTPS origin and add that exact origin to API CORS.
 6. Configure the GitHub Environment `production` and protected secrets/variables.
-7. Provision the first organization, entity, user subject and active membership through a controlled administrative procedure; self-service provisioning is not yet implemented.
+7. Provision the first organization, legal entity and initial staff identities through a controlled administrative procedure; client membership is then created by the one-time invitation workflow.
 
 **No R2 bucket, R2 binding, R2 token permission or R2 spend is needed for this release mode.**
 
@@ -97,8 +97,8 @@ The migration step refuses to bootstrap a non-empty, untracked database or modif
 - [ ] Import and verify the original 80 v4 + 26 Trust & Integrity files in GitHub; source ZIP hashes already validated locally, not yet committed/verified from a clean checkout.
 - [ ] Reconcile the original 98-path / 105-operation OpenAPI contract and canonical module/task/control catalogs.
 - [ ] Provision dedicated PostgreSQL and Hyperdrive.
-- [ ] Configure real OIDC claims, token audience, membership provisioning and secret rotation.
-- [ ] Deploy API and portal to controlled staging; run login → organization → legal entity → reference registration → list → detail.
+- [ ] Configure real OIDC claims, token audience, `email`, `email_verified=true`, membership provisioning and secret rotation.
+- [ ] Deploy API and portal to controlled staging; run staff login → invite client → client sign-in with matching verified email → entity-scoped checklist → linked document reference → staff review/correction → audit.
 - [ ] Validate cross-tenant and role-negative tests, including that external URLs never appear in list/audit/outbox payloads.
 - [ ] Complete backup/restore drill, security review, incident runbooks and monitoring.
 - [ ] Review privacy notices, processor/third-party data flow, link retention and deletion with counsel.
@@ -107,3 +107,17 @@ The migration step refuses to bootstrap a non-empty, untracked database or modif
 Future R2 or another object-storage provider is a separate business decision requiring an approved budget, a documented storage adapter, malware scanning, retention/deletion policy and a new release gate. It is not part of the current product path.
 
 **Release rule:** a green CI run validates the tested code paths only. It does not certify accounting correctness, tax compliance, security posture or production readiness.
+
+## 7. One-link client intake workflow
+
+Migration `0008_client_invitation_and_intake_automation.sql` adds a tenant-scoped one-time invitation, client membership and document-request checklist.
+
+- Accountant creates an invitation for one exact email address and one legal entity.
+- API generates a cryptographically random 256-bit token, stores only its SHA-256 hash and returns the raw token once. It expires after seven days and can be redeemed once.
+- Client must authenticate through OIDC with the exact invited email and `email_verified=true`; the redemption function assigns the least-privilege `client_portal` role with explicit legal-entity scopes.
+- Seven starter requirements are created automatically. Each client submission must be tied to an open task, match its legal entity and expected document type, and use a supported customer-managed HTTPS link.
+- The accountant reviews each submitted task and accepts it or asks for a correction with a written reason. Events are written to audit and outbox.
+- The UI provides copy-link and WhatsApp share actions. **No outbound email or WhatsApp Business sender is configured**; the outbox records events but there is no production notification delivery worker in this release.
+- The workflow confirms checklist receipt/review only. It does not inspect file content, validate CFDI/SAT data, run OCR, confirm provider ACLs, post journals or file taxes.
+
+Treat the invitation URL as a one-time credential. Share it only with the invited email address. Do not place it in public tickets, group chats or shared channels. The API stores only the token hash, but the URL in the accountant's browser and messaging history remains sensitive.
