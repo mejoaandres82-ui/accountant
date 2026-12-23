@@ -53,7 +53,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_agro_source_transaction_idempotency
 
 GRANT USAGE ON SCHEMA integrations,operations,security,audit,tenancy TO nodaltra_schema_owner;
 GRANT SELECT,INSERT,UPDATE ON integrations.nodaltra_agro_connections TO nodaltra_api_runtime;
-GRANT SELECT ON integrations.nodaltra_agro_connections TO nodaltra_schema_owner;
+GRANT SELECT,UPDATE ON integrations.nodaltra_agro_connections TO nodaltra_schema_owner;
 GRANT SELECT ON tenancy.organizations,tenancy.legal_entities TO nodaltra_schema_owner;
 GRANT SELECT,INSERT,UPDATE ON integrations.inbox_events TO nodaltra_schema_owner;
 GRANT SELECT,INSERT ON operations.economic_events,operations.transactions TO nodaltra_schema_owner;
