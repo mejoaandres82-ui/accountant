@@ -1,6 +1,6 @@
-# NODALTRA Accounting API — Foundation
+# NODALTRA Accounting API — executable foundation
 
-This is the first executable API slice on top of the v4 database model. It implements a narrow, security-first pathway rather than claiming all 28 modules are already operational.
+This is the first executable API slice on top of the v4 database model. It implements a narrow, security-first pathway rather than claiming all 28 modules are operational.
 
 ## Implemented routes
 
@@ -10,23 +10,40 @@ This is the first executable API slice on top of the v4 database model. It imple
 - GET /api/v1/orgs/:orgId/legal-entities — lists entities after membership and permission checks.
 - POST /api/v1/orgs/:orgId/documents — validates PDF/XML/JPEG/PNG signatures, stores originals in private R2 and creates a quarantined record, idempotency record, audit event and outbox event atomically in PostgreSQL.
 
-## Required environment
+## Required production environment
 
-Configure a Cloudflare Hyperdrive binding named HYPERDRIVE and an R2 bucket binding named DOCUMENTS. Replace the placeholder Hyperdrive ID and bucket names in wrangler.toml.
+Production is configured through the GitHub Environment named `production`; do not commit real identifiers or credentials into this file or `wrangler.toml`.
 
-Set secrets/vars:
-- OIDC_ISSUER
-- OIDC_AUDIENCE
-- OIDC_JWKS_URL
-- CORS_ORIGINS
-- MAX_DOCUMENT_BYTES (optional; defaults to 10 MiB)
+**GitHub Environment secrets**
+- `CLOUDFLARE_API_TOKEN`: narrowly scoped token for Workers deployment and Hyperdrive/R2 reads.
+- `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID.
+- `ACCOUNTING_DATABASE_URL`: direct TLS Postgres URL used only to apply checksummed migrations.
 
-Create a database login separately and grant membership in the NOLOGIN group nodaltra_api_runtime. The login must not be superuser, schema owner or BYPASSRLS. Never put database credentials in this repository.
+**GitHub Environment variables**
+- `ACCOUNTING_HYPERDRIVE_ID`: dedicated Hyperdrive ID; the configuration must be named `nodaltra-accounting-postgres`.
+- `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL`: real production identity-provider metadata.
+- `CORS_ORIGINS`: exact HTTPS origins, comma-separated; wildcard origins are rejected.
+- `WORKER_BASE_URL`: exact HTTPS Worker origin used for post-deploy health checks.
+
+The deploy preflight verifies that the dedicated Hyperdrive origin host/database match the direct migration URL, that TLS is required, and that the private R2 bucket `nodaltra-accounting-documents` exists. It refuses to reuse the shared `nodaltra-postgres` resource. See [production launch checklist](../../docs/PRODUCTION_LAUNCH.md).
+
+## Local verification
+
+```bash
+npm install
+npm run typecheck
+npm test
+node scripts/deploy-preflight.mjs # requires the production environment values
+```
+
+For a deliberate production release, the GitHub Actions workflow `.github/workflows/deploy-accounting-api.yml` requires a manual dispatch with `confirm_production=true`. It performs preflight, typecheck/tests, Wrangler dry-run, checksummed PostgreSQL migrations, Worker deploy, and liveness/readiness smoke checks.
+
+The migration runner is designed for a newly provisioned, dedicated, empty database. It creates `public.nodaltra_schema_migrations`, records each migration's SHA-256, skips an already-applied identical migration, and refuses checksum drift or a non-empty untracked database.
 
 ## Security boundaries
 
-- The organization UUID in the URL selects a requested scope; it does not authorize access. The database function platform.establish_request_context validates the OIDC subject, active user, active organization and active membership before setting transaction-local tenant context.
-- Authorization is checked server-side using platform.has_permission.
+- The organization UUID in the URL selects a requested scope; it does not authorize access. The database function `platform.establish_request_context` validates the OIDC subject, active user, active organization and active membership before setting transaction-local tenant context.
+- Authorization is checked server-side using `platform.has_permission`.
 - The API cannot create journal entries, approve/post journals, release payments or submit tax declarations.
 - Uploads remain quarantined. This API does not claim to scan malware. Do not mark documents accepted until a scanner and review workflow are implemented and tested.
 - R2 objects are private. Clients never receive storage credentials or direct storage access.
@@ -35,4 +52,4 @@ Create a database login separately and grant membership in the NOLOGIN group nod
 
 ## Not yet implemented
 
-No identity-provider provisioning, organization registration UI, malware scanning service, OCR/CFDI validation, SAT/bank/IMSS connectors, posting endpoints or tax calculation endpoints are claimed by this foundation slice.
+No customer/accountant UI, organization-registration UI, malware scanning service, OCR/CFDI validation, SAT/bank/IMSS connectors, posting endpoints or tax calculation endpoints are claimed by this foundation slice. Passing CI is not production certification.
