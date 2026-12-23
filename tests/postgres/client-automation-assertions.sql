@@ -11,7 +11,7 @@ BEGIN
   IF to_regclass('practice.client_request_tasks') IS NULL THEN
     RAISE EXCEPTION 'Missing shared client checklist table';
   END IF;
-  IF to_regprocedure('platform.accept_client_invitation(text,text,text,text)') IS NULL THEN
+  IF to_regprocedure('platform.accept_client_invitation(text,text,text,text,uuid)') IS NULL THEN
     RAISE EXCEPTION 'Missing secure invitation redemption function';
   END IF;
 
@@ -38,7 +38,7 @@ BEGIN
 
   IF NOT has_function_privilege(
     'nodaltra_api_runtime',
-    'platform.accept_client_invitation(text,text,text,text)',
+    'platform.accept_client_invitation(text,text,text,text,uuid)',
     'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'API runtime cannot execute invitation redemption';
