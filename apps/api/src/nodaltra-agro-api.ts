@@ -20,28 +20,32 @@ function bearerToken(request: Request): string {
   return match[1]!.toLowerCase();
 }
 
-async function establishIntegrationManager(request: Request, env: Env, organizationIdRaw: string) {
+async function withIntegrationManager<T>(
+  request: Request,
+  env: Env,
+  organizationIdRaw: string,
+  callback: (tx: ReturnType<ReturnType<typeof getDb>["begin"]> extends Promise<infer _T> ? never : never, actor: Record<string, unknown>) => Promise<T>
+): Promise<T> {
   const auth = await authenticate(request, env);
   const organizationId = assertUuid(organizationIdRaw);
-  const rows = await getDb(env).begin(async tx => {
+  return getDb(env).begin(async tx => {
     const context = await tx.unsafe(
       "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
       [organizationId, auth.subject]
     );
-    if (!context[0]) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active organization membership is required.");
+    const actor = context[0] as Record<string, unknown> | undefined;
+    if (!actor) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active organization membership is required.");
     const permission = await tx.unsafe("SELECT platform.has_permission('integration.manage') AS allowed");
     if (permission[0]?.allowed !== true) {
       throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to manage integrations.");
     }
-    return context[0];
+    return callback(tx as never, actor);
   });
-  return { organizationId, actor: rows };
 }
 
 export async function createNodaltraAgroConnection(
   request: Request, env: Env, organizationIdRaw: string, traceId: string
 ): Promise<Response> {
-  const { organizationId, actor } = await establishIntegrationManager(request, env, organizationIdRaw);
   let body: unknown;
   try { body = await request.json(); }
   catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
@@ -53,10 +57,10 @@ export async function createNodaltraAgroConnection(
   const legalEntityId = assertUuid(typeof input.legalEntityId === "string" ? input.legalEntityId : "");
   const token = integrationToken();
   const tokenHash = await sha256Hex(token);
-  const result = await getDb(env).begin(async tx => {
+  const connection = await withIntegrationManager(request, env, organizationIdRaw, async (tx, actor) => {
     const entity = await tx.unsafe(
       "SELECT id FROM tenancy.legal_entities WHERE organization_id=$1::uuid AND id=$2::uuid AND status='active'",
-      [organizationId, legalEntityId]
+      [organizationIdRaw, legalEntityId]
     );
     if (!entity.length) throw new HttpError(404, "LEGAL_ENTITY_NOT_FOUND", "The active legal entity was not found in this organization.");
     const rows = await tx.unsafe(
@@ -68,28 +72,28 @@ export async function createNodaltraAgroConnection(
       "updated_at=now(),last_seen_at=NULL,last_event_at=NULL " +
       "WHERE integrations.nodaltra_agro_connections.organization_id=EXCLUDED.organization_id " +
       "RETURNING id,source_tenant_id,legal_entity_id,status,created_at",
-      [organizationId, legalEntityId, sourceTenantId, tokenHash]
+      [organizationIdRaw, legalEntityId, sourceTenantId, tokenHash]
     );
     if (!rows.length) {
       throw new HttpError(409, "AGRO_TENANT_ALREADY_MAPPED", "This Agro tenant is already connected to a different Accountant organization. Revoke its existing connection before remapping.");
     }
-    const connection = rows[0]!;
+    const result = rows[0]!;
     await tx.unsafe(
       "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,after_hash,trace_id,metadata) " +
       "VALUES ($1::uuid,'user',$2,'integration.nodaltra_agro.connected','integration_connection',$3::uuid,$4,$5::uuid,$6::jsonb)",
-      [organizationId, String(actor.user_id), connection.id, tokenHash, traceId,
+      [organizationIdRaw, String(actor.user_id), result.id, tokenHash, traceId,
         JSON.stringify({ sourceTenantId, legalEntityId, provider: "nodaltra_agro", secretReturnedOnce: true })]
     );
     await tx.unsafe(
       "INSERT INTO security.events (organization_id,actor_type,actor_id,event_type,severity,outcome,object_ref,trace_id,metadata) " +
       "VALUES ($1::uuid,'user',$2,'NODALTRA_AGRO_CONNECTION_CREATED','INFO','SUCCESS',$3,$4::uuid,$5::jsonb)",
-      [organizationId, String(actor.user_id), connection.id, traceId,
+      [organizationIdRaw, String(actor.user_id), result.id, traceId,
         JSON.stringify({ sourceTenantId, legalEntityId })]
     );
-    return connection;
+    return result;
   });
   return json({
-    connection: result,
+    connection,
     integrationToken: token,
     tokenDelivery: "returned_once",
     message: "Copy this token into the matching Agro tenant connector now. It cannot be read again; creating a new token rotates and revokes the previous one.",
@@ -100,11 +104,10 @@ export async function createNodaltraAgroConnection(
 export async function listNodaltraAgroConnections(
   request: Request, env: Env, organizationIdRaw: string
 ): Promise<Response> {
-  const { organizationId } = await establishIntegrationManager(request, env, organizationIdRaw);
-  const connections = await getDb(env).begin(async tx => tx.unsafe(
+  const connections = await withIntegrationManager(request, env, organizationIdRaw, async tx => tx.unsafe(
     "SELECT id,source_tenant_id,legal_entity_id,status,created_at,updated_at,last_seen_at,last_event_at " +
     "FROM integrations.nodaltra_agro_connections WHERE organization_id=$1::uuid ORDER BY created_at DESC",
-    [organizationId]
+    [organizationIdRaw]
   ));
   return json({ connections });
 }
@@ -112,7 +115,6 @@ export async function listNodaltraAgroConnections(
 export async function revokeNodaltraAgroConnection(
   request: Request, env: Env, organizationIdRaw: string, traceId: string
 ): Promise<Response> {
-  const { organizationId, actor } = await establishIntegrationManager(request, env, organizationIdRaw);
   let body: unknown;
   try { body = await request.json(); }
   catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
@@ -121,17 +123,17 @@ export async function revokeNodaltraAgroConnection(
   }
   const sourceTenantId = assertUuid(typeof (body as Record<string, unknown>).sourceTenantId === "string"
     ? String((body as Record<string, unknown>).sourceTenantId) : "");
-  const result = await getDb(env).begin(async tx => {
+  const result = await withIntegrationManager(request, env, organizationIdRaw, async (tx, actor) => {
     const rows = await tx.unsafe(
       "UPDATE integrations.nodaltra_agro_connections SET status='revoked',token_hash=repeat('0',64),updated_at=now() " +
       "WHERE organization_id=$1::uuid AND source_tenant_id=$2::uuid RETURNING id",
-      [organizationId, sourceTenantId]
+      [organizationIdRaw, sourceTenantId]
     );
     if (!rows.length) throw new HttpError(404, "INTEGRATION_NOT_FOUND", "The NODALTRA Agro connection was not found.");
     await tx.unsafe(
       "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata) " +
       "VALUES ($1::uuid,'user',$2,'integration.nodaltra_agro.revoked','integration_connection',$3::uuid,$4::uuid,$5::jsonb)",
-      [organizationId, String(actor.user_id), rows[0]!.id, traceId, JSON.stringify({ sourceTenantId })]
+      [organizationIdRaw, String(actor.user_id), rows[0]!.id, traceId, JSON.stringify({ sourceTenantId })]
     );
     return rows[0]!;
   });
