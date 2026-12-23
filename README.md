@@ -53,7 +53,7 @@ Estos documentos son estrategia y especificación. No cambian el estado operativ
 
 - [Conexión del portal, OIDC y runbook de release](docs/PORTAL_SETUP.md)
 
-## Seguimiento automático
+## Integración NODALTRA Agro\n\n- [Contrato operativo y runbook de conexión Agro → Accountant](docs/AGRO_ACCOUNTING_INTEGRATION.md)\n- [OpenAPI de la integración](specification/extensions/nodaltra-agro-accounting-integration.openapi.yaml)\n\n## Seguimiento automático
 
 - El Worker ejecuta `platform.dispatch_due_client_notifications` mediante un Cron Trigger cada 15 minutos.
 - El motor genera alertas internas para clientes por vencimiento próximo, vencimiento alcanzado y retrasos de 1, 3 y 7 días; para el despacho genera escalamiento de vencimientos y recordatorios de revisión documental atrasada.
