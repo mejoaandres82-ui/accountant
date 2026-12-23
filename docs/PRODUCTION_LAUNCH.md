@@ -121,3 +121,17 @@ Migration `0008_client_invitation_and_intake_automation.sql` adds a tenant-scope
 - The workflow confirms checklist receipt/review only. It does not inspect file content, validate CFDI/SAT data, run OCR, confirm provider ACLs, post journals or file taxes.
 
 Treat the invitation URL as a one-time credential. Share it only with the invited email address. Do not place it in public tickets, group chats or shared channels. The API stores only the token hash, but the URL in the accountant's browser and messaging history remains sensitive.
+
+## 8. In-app due-date and review escalation engine
+
+Migration `0009_client_notification_escalation_engine.sql` adds a recipient-scoped notification inbox and an idempotent scheduled dispatcher. The API Worker is configured with a Cron Trigger (`*/15 * * * *`). The scheduled handler calls `platform.dispatch_due_client_notifications(250)` through the dedicated Hyperdrive binding.
+
+- Client reminders: due within 24 hours, deadline reached, and overdue at 1, 3 and 7 days.
+- Staff escalations: same-day due, overdue at 1, 3 and 7 days.
+- Review queue: submissions awaiting staff review at 1, 3 and 7 days.
+- Notifications are persisted per recipient with a deduplication key; a repeated cron run does not duplicate a reminder.
+- The dispatcher runs as `nodaltra_worker_runtime`, a non-login, non-superuser role with `NOBYPASSRLS`. A narrow RLS policy permits that role to read only the task/membership data needed by the definer function. API users can read their own notifications and update only `read_at`.
+- Portal inbox refreshes on organization load and once per minute while the tab is visible.
+- No email, SMS or WhatsApp Business adapter is configured. Do not describe an in-app notice as an external message or delivery receipt.
+
+Staging acceptance: create a synthetic overdue task and a synthetic submission waiting for review; run the scheduled dispatcher twice; verify 1/3/7-day reminder rows exist once per recipient; verify client cannot see staff rows and staff cannot see client rows; verify read-state updates only affect the current user. Confirm the Cron Trigger is active after deploy. See [NOTIFICATION_ENGINE_OPERATING_MODEL.md](NOTIFICATION_ENGINE_OPERATING_MODEL.md).
