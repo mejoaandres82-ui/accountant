@@ -67,7 +67,8 @@ function showLoading(value: boolean): void {
   const sourceUrl = document.querySelector<HTMLInputElement>("#source-url")?.value.trim() ?? "";
   const displayName = document.querySelector<HTMLInputElement>("#display-name")?.value.trim() ?? "";
   if (refresh) refresh.disabled = value;
-  if (submit) submit.disabled = value || !sourceUrl || !displayName;
+  const taskId = root!.querySelector<HTMLSelectElement>("#task-select")?.value ?? "";
+  if (submit) submit.disabled = value || !sourceUrl || !displayName || (isClientPortal() && !taskId);
 }
 
 function renderLogin(message?: string): void {
@@ -288,9 +289,9 @@ async function loadOrganization(): Promise<void> {
     const inviteEntity = root!.querySelector<HTMLSelectElement>("#client-invite-entity");
     if (inviteEntity) fillSelect(inviteEntity, entityOptions, "Selecciona una entidad");
     await Promise.all([loadDocuments(false), loadClientTasks()]);
-    setMessage(invitationAcceptedNotice, "success");
+    const welcomeNotice = invitationAcceptedNotice;
     invitationAcceptedNotice = "";
-    setMessage("");
+    setMessage(welcomeNotice, welcomeNotice ? "success" : "info");
   } catch (error) {
     setMessage(errorMessage(error), "error");
   }
@@ -695,7 +696,7 @@ async function onRegisterReference(event: SubmitEvent): Promise<void> {
       displayName,
       legalEntityId,
       documentType,
-      ${...(taskId ? { taskId } : {})}
+      ...(taskId ? { taskId } : {})
     });
     setMessage(
       `Referencia registrada: ${result.documentId}. El archivo sigue en ${providerLabel(result.sourceProvider)} y no fue copiado a NODALTRA.`,
