@@ -226,3 +226,45 @@ export async function reviewClientTask(
     }
   );
 }
+
+
+export interface InAppNotification {
+  id: string;
+  notification_type: string;
+  title: string;
+  body: string;
+  priority: "low" | "normal" | "high" | "urgent";
+  resource_type: string;
+  resource_id: string;
+  created_at: string;
+  read_at: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface InAppNotificationInbox {
+  notifications: InAppNotification[];
+  unreadCount: number;
+}
+
+export async function getInAppNotifications(
+  token: string,
+  organizationId: string,
+  unreadOnly = false
+): Promise<InAppNotificationInbox> {
+  return request(
+    `/api/v1/orgs/${encodeURIComponent(organizationId)}/notifications?limit=50${unreadOnly ? "&unreadOnly=true" : ""}`,
+    token
+  );
+}
+
+export async function markInAppNotificationRead(
+  token: string,
+  organizationId: string,
+  notificationId: string
+): Promise<void> {
+  await request(
+    `/api/v1/orgs/${encodeURIComponent(organizationId)}/notifications/${encodeURIComponent(notificationId)}/read`,
+    token,
+    { method: "PATCH" }
+  );
+}

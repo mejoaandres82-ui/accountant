@@ -583,6 +583,96 @@ async function binaryUploadDisabled(): Promise<Response> {
   );
 }
 
+
+async function listInAppNotifications(request: Request, env: Env, orgId: string): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const url = new URL(request.url);
+  const requestedLimit = Number.parseInt(url.searchParams.get("limit") ?? "30", 10);
+  const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 30;
+  const unreadOnly = url.searchParams.get("unreadOnly") === "true";
+
+  const result = await getDb(env).begin(async (tx) => {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+    const permission = await tx.unsafe("SELECT platform.has_permission('notification.read_own') AS allowed");
+    if (permission[0]?.allowed !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to view in-app notifications.");
+    }
+    const notifications = await tx.unsafe(
+      "SELECT id,notification_type,title,body,priority,resource_type,resource_id,created_at,read_at,metadata FROM practice.in_app_notifications WHERE organization_id=$1::uuid AND recipient_user_id=$2::uuid AND ($3::boolean=false OR read_at IS NULL) ORDER BY created_at DESC,id DESC LIMIT $4",
+      [organizationId, ctx.user_id, unreadOnly, limit]
+    );
+    const unreadRows = await tx.unsafe(
+      "SELECT count(*)::integer AS unread_count FROM practice.in_app_notifications WHERE organization_id=$1::uuid AND recipient_user_id=$2::uuid AND read_at IS NULL",
+      [organizationId, ctx.user_id]
+    );
+    return { notifications, unreadCount: Number(unreadRows[0]?.unread_count ?? 0) };
+  });
+  return json({ organizationId, notifications: result.notifications, unreadCount: result.unreadCount });
+}
+
+async function markInAppNotificationRead(
+  request: Request,
+  env: Env,
+  orgId: string,
+  notificationIdRaw: string
+): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const notificationId = assertUuid(notificationIdRaw);
+  const updated = await getDb(env).begin(async (tx) => {
+    const contextRows = await tx.unsafe(
+      "SELECT * FROM platform.establish_request_context($1::uuid,$2)",
+      [organizationId, auth.subject]
+    );
+    const ctx = contextRows[0];
+    if (!ctx) throw new HttpError(403, "MEMBERSHIP_REQUIRED", "An active membership is required.");
+    const permission = await tx.unsafe("SELECT platform.has_permission('notification.update_own') AS allowed");
+    if (permission[0]?.allowed !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "You are not authorized to update notifications.");
+    }
+    const rows = await tx.unsafe(
+      "UPDATE practice.in_app_notifications SET read_at=COALESCE(read_at,now()) WHERE organization_id=$1::uuid AND recipient_user_id=$2::uuid AND id=$3::uuid RETURNING id,read_at",
+      [organizationId, ctx.user_id, notificationId]
+    );
+    if (!rows.length) throw new HttpError(404, "NOTIFICATION_NOT_FOUND", "The notification was not found.");
+    return rows[0];
+  });
+  return json({ notification: updated });
+}
+
+async function dispatchScheduledNotifications(env: Env): Promise<void> {
+  const rows = await getDb(env).unsafe(
+    "SELECT * FROM platform.dispatch_due_client_notifications($1::integer)",
+    [250]
+  );
+  const counts = (rows[0] ?? {}) as {
+    client_notifications_created?: number | string;
+    staff_escalations_created?: number | string;
+    review_reminders_created?: number | string;
+  };
+  // Log counts only. No customer names, emails, task titles or document URLs are logged.
+  console.log("client_notification_dispatch", JSON.stringify({
+    clientNotificationsCreated: Number(counts.client_notifications_created ?? 0),
+    staffEscalationsCreated: Number(counts.staff_escalations_created ?? 0),
+    reviewRemindersCreated: Number(counts.review_reminders_created ?? 0)
+  }));
+}
+
+interface ScheduledExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+interface ScheduledInvocation {
+  cron: string;
+  scheduledTime: number;
+}
+
 async function route(request: Request, env: Env, traceId: string): Promise<Response> {
   const origin = request.headers.get("origin");
   if (request.method === "OPTIONS") {
@@ -612,6 +702,16 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const invitationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-invitations$/);
   if (request.method === "POST" && invitationMatch) {
     return createClientInvitation(request, env, invitationMatch[1]!, traceId);
+  }
+
+  const notificationsMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/notifications$/);
+  if (request.method === "GET" && notificationsMatch) {
+    return listInAppNotifications(request, env, notificationsMatch[1]!);
+  }
+
+  const notificationReadMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/notifications\/([^/]+)\/read$/);
+  if (request.method === "PATCH" && notificationReadMatch) {
+    return markInAppNotificationRead(request, env, notificationReadMatch[1]!, notificationReadMatch[2]!);
   }
 
   const tasksListMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-tasks$/);
@@ -653,5 +753,13 @@ export default {
       response = errorResponse(error, traceId);
     }
     return withSecurityHeaders(response, request, env);
+  },
+
+  async scheduled(
+    _controller: ScheduledInvocation,
+    env: Env,
+    context: ScheduledExecutionContext
+  ): Promise<void> {
+    context.waitUntil(dispatchScheduledNotifications(env));
   }
 };

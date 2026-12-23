@@ -52,6 +52,10 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/client-automation-assertions.sql
+      - name: Verify in-app notifications, escalation and recipient isolation
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/notification-dispatch.sql
       - name: Verify tenant isolation, permissions and append-only audit
         env:
           PGPASSWORD: postgres
