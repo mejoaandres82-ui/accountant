@@ -252,7 +252,7 @@ BEGIN
            'staff_review_pending_1d'::text AS notification_type,
            'Documento pendiente de revisión'::text AS title_text,
            'Una entrega lleva al menos un día esperando revisión: '::text AS body_prefix,
-           '.','normal'::text AS priority
+           '.'::text AS body_suffix,'normal'::text AS priority
       FROM submitted_tasks t
      WHERE t.submitted_at <= v_now - interval '24 hours'
     UNION ALL
@@ -296,6 +296,8 @@ BEGIN
 END;
 $$;
 
+-- The migration identity inherits this non-login role only to assign the SECURITY DEFINER owner.
+GRANT nodaltra_worker_runtime TO nodaltra_migrator;
 GRANT CREATE ON SCHEMA platform TO nodaltra_worker_runtime;
 ALTER FUNCTION platform.dispatch_due_client_notifications(integer) OWNER TO nodaltra_worker_runtime;
 REVOKE CREATE ON SCHEMA platform FROM nodaltra_worker_runtime;
