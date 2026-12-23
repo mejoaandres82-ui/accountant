@@ -185,7 +185,7 @@ Mientras las puertas de producción sigan abiertas, se puede vender un diagnóst
 - **Aplicación:** portal del despacho, portal de empresa y consola interna de revisión.
 - **API:** Cloudflare Worker existente, con contratos versionados.
 - **Datos:** PostgreSQL dedicado para Accounting OS, RLS y migraciones verificables.
-- **Documentos:** R2 privado, cuarentena, escaneo antimalware, retención y borrado controlado.
+- **Documentos (fase sin presupuesto):** referencias HTTPS privadas a archivos conservados por el cliente en su proveedor. No se copian ni descargan bytes. El proveedor del cliente controla permisos, retención, escaneo y eliminación. R2 u otro storage será un adaptador futuro opcional, sujeto a ingresos y presupuesto aprobado.
 - **Procesamiento:** colas/outbox para tareas idempotentes y reintentos observables.
 - **Reglas:** versiones efectivas por fecha, jurisdicción, entidad y tipo de operación.
 - **IA:** extracción y agentes especializados detrás de políticas de autorización.
