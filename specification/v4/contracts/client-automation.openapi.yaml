@@ -1,0 +1,204 @@
+openapi: 3.1.0
+info:
+  title: NODALTRA Accountant OS — client workflow extension
+  version: 0.1.0
+  description: >
+    Supplemental executable routes for one-link client onboarding and document
+    request tasks. This file documents the implemented Worker route prefix and
+    does not replace the original v4 canonical API contract.
+servers:
+  - url: https://api.example.invalid
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/orgs/{orgId}/client-invitations:
+    post:
+      operationId: createClientInvitation
+      summary: Create a one-time, legal-entity-scoped client invitation
+      description: >
+        Staff-only. Returns the plaintext invitation token once. The API persists
+        only SHA-256(token). Share the returned link only with the named email.
+        The token expires after seven days and requires OIDC email_verified=true
+        with the exact invited email to redeem.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, legalEntityId]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                legalEntityId:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Invitation and initial checklist created; raw token returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitationId, invitationToken, email, expiresAt, checklistCount, delivery]
+                properties:
+                  invitationId: { type: string, format: uuid }
+                  invitationToken: { type: string, pattern: '^[0-9a-f]{64}$' }
+                  email: { type: string, format: email }
+                  expiresAt: { type: string, format: date-time }
+                  checklistCount: { type: integer, const: 7 }
+                  delivery: { type: string, const: copy_link_or_whatsapp }
+                  message: { type: string }
+        '400': { description: Invalid email, entity or JSON }
+        '403': { description: Missing staff invitation permission }
+        '404': { description: Legal entity not found in the organization }
+  /api/v1/client-invitations/accept:
+    post:
+      operationId: acceptClientInvitation
+      summary: Redeem a one-time client invitation
+      description: >
+        Requires a valid OIDC access token with email and email_verified=true.
+        The email must match the invitation exactly. Redemption creates a
+        least-privilege client_portal membership scoped to the invited entity.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+      responses:
+        '200': { description: Invitation accepted and client membership activated }
+        '400': { description: Invalid token or request body }
+        '403': { description: Email is unverified/mismatched or invitation is invalid, expired or already used }
+  /api/v1/orgs/{orgId}/client-tasks:
+    get:
+      operationId: listClientTasks
+      summary: List the shared client intake checklist
+      description: Staff with client.task.manage see all tasks; client_portal sees only tasks assigned to the authenticated user.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      responses:
+        '200':
+          description: Checklist items and current workflow states
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [organizationId, tasks]
+                properties:
+                  organizationId: { type: string, format: uuid }
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/ClientTask' }
+        '403': { description: Missing checklist permission }
+  /api/v1/orgs/{orgId}/client-tasks/{taskId}:
+    patch:
+      operationId: reviewClientTask
+      summary: Accept a submitted checklist item or request a correction
+      description: Staff-only; correction requires a reason of at least five characters.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/TaskId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [accept, request_correction]
+                note:
+                  type: [string, 'null']
+                  maxLength: 1000
+      responses:
+        '200': { description: Checklist item updated and audit/outbox events written }
+        '403': { description: Missing staff review permission }
+        '409': { description: Task is not in a reviewable state }
+  /api/v1/orgs/{orgId}/document-references:
+    post:
+      operationId: registerClientDocumentReference
+      summary: Register a customer-managed file reference
+      description: >
+        Existing reference endpoint. Client portal callers must include taskId
+        and may submit only against their assigned open task. The reference URL
+        must be HTTPS on an allowlisted provider. File bytes are never uploaded.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sourceUrl, displayName]
+              properties:
+                sourceUrl: { type: string, format: uri, maxLength: 2048 }
+                displayName: { type: string, minLength: 1, maxLength: 180 }
+                legalEntityId: { type: [string, 'null'], format: uuid }
+                documentType:
+                  type: string
+                  enum: [unclassified, invoice, receipt, bank_statement, payroll_support, contract, other]
+                taskId: { type: [string, 'null'], format: uuid }
+      responses:
+        '201': { description: Reference registered and linked task moved to submitted }
+        '400': { description: Invalid reference, task, document type or idempotency key }
+        '403': { description: Client does not own task or entity scope }
+        '409': { description: Task is no longer open or idempotency conflict }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    OrganizationId:
+      name: orgId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    ClientTask:
+      type: object
+      required: [id, legal_entity_id, task_key, title, description, document_type, status]
+      properties:
+        id: { type: string, format: uuid }
+        legal_entity_id: { type: string, format: uuid }
+        task_key: { type: string }
+        title: { type: string, maxLength: 180 }
+        description: { type: string, maxLength: 1000 }
+        document_type:
+          type: string
+          enum: [unclassified, invoice, receipt, bank_statement, payroll_support, contract, other]
+        status:
+          type: string
+          enum: [requested, submitted, accepted, needs_correction, waived]
+        document_reference_id: { type: [string, 'null'], format: uuid }
+        due_at: { type: [string, 'null'], format: date-time }
+        submitted_at: { type: [string, 'null'], format: date-time }
+        reviewed_at: { type: [string, 'null'], format: date-time }
+        response_note: { type: [string, 'null'], maxLength: 1000 }
