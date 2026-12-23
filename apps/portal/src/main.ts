@@ -9,6 +9,9 @@ import {
   acceptClientInvitation,
   getClientTasks,
   reviewClientTask,
+  getInAppNotifications,
+  markInAppNotificationRead,
+  type InAppNotification,
   type ClientTask,
   type AccountingDocument,
   type DocumentDetail,
@@ -32,6 +35,8 @@ let nextCursor: string | null = null;
 let hasMore = false;
 let loading = false;
 let clientTasks: ClientTask[] = [];
+let inAppNotifications: InAppNotification[] = [];
+let unreadNotificationCount = 0;
 let activeOrganizationRole = "";
 let invitationAcceptedNotice = "";
 const pendingInviteKey = "nodaltra:pending-client-invite";
@@ -152,6 +157,16 @@ function renderAppShell(userLabel: string): void {
             <div class="field"><label for="entity-select">Entidad legal</label><select id="entity-select"><option value="">Todas las entidades</option></select></div>
             <div class="context-meta"><span class="status-dot"></span><span>Datos aislados por organización</span></div>
           </section>
+          <section class="documents-panel notifications-panel" id="notifications-panel" aria-live="polite">
+            <div class="panel-heading">
+              <div><p class="eyebrow">SEGUIMIENTO AUTOMÁTICO</p><h2>Centro de alertas</h2><p class="muted">Recordatorios de vencimiento y entregas pendientes de revisión.</p></div>
+              <button id="refresh-notifications" class="button button--secondary">↻ Actualizar alertas</button>
+            </div>
+            <div class="notification-summary"><strong id="notification-unread-count">0 sin leer</strong><span>Alertas internas · sin envío externo configurado</span></div>
+            <div id="notification-list" class="notification-list"></div>
+            <div id="notification-empty" class="empty-state" hidden><span>✓</span><strong>Todo al día</strong><p>Cuando haya un vencimiento o una revisión pendiente, aparecerá aquí.</p></div>
+          </section>
+
           <section class="documents-panel invite-panel" id="client-invite-panel" hidden>
             <div class="panel-heading"><div><p class="eyebrow">ALTA DE CLIENTE</p><h2>Invitar por un enlace</h2><p class="muted">Un clic crea el acceso privado y una lista inicial de documentos pendientes.</p></div><span class="count-label">7 solicitudes iniciales</span></div>
             <form id="client-invite-form" class="invite-form">
@@ -213,6 +228,7 @@ function renderAppShell(userLabel: string): void {
   });
   root!.querySelector<HTMLButtonElement>("#refresh-documents")?.addEventListener("click", () => void loadDocuments(false));
   root!.querySelector<HTMLButtonElement>("#refresh-client-tasks")?.addEventListener("click", () => void loadClientTasks());
+  root!.querySelector<HTMLButtonElement>("#refresh-notifications")?.addEventListener("click", () => void loadInAppNotifications(true));
   root!.querySelector<HTMLFormElement>("#client-invite-form")?.addEventListener("submit", onCreateClientInvitation);
   root!.querySelector<HTMLSelectElement>("#task-select")?.addEventListener("change", onTaskSelected);
   root!.querySelector<HTMLButtonElement>("#close-detail")?.addEventListener("click", closeDetail);
@@ -288,7 +304,7 @@ async function loadOrganization(): Promise<void> {
     }
     const inviteEntity = root!.querySelector<HTMLSelectElement>("#client-invite-entity");
     if (inviteEntity) fillSelect(inviteEntity, entityOptions, "Selecciona una entidad");
-    await Promise.all([loadDocuments(false), loadClientTasks()]);
+    await Promise.all([loadDocuments(false), loadClientTasks(), loadInAppNotifications()]);
     const welcomeNotice = invitationAcceptedNotice;
     invitationAcceptedNotice = "";
     setMessage(welcomeNotice, welcomeNotice ? "success" : "info");
@@ -325,6 +341,65 @@ function filters(cursor: string | null): DocumentFilters {
     legalEntityId: activeEntityId,
     cursor
   };
+}
+
+async function loadInAppNotifications(showError = false): Promise<void> {
+  if (!activeOrganizationId) return;
+  try {
+    const inbox = await getInAppNotifications(accessToken, activeOrganizationId);
+    inAppNotifications = inbox.notifications;
+    unreadNotificationCount = inbox.unreadCount;
+    renderInAppNotifications();
+  } catch (error) {
+    if (showError) setMessage(errorMessage(error), "error");
+  }
+}
+
+function renderInAppNotifications(): void {
+  const list = root!.querySelector<HTMLDivElement>("#notification-list");
+  const empty = root!.querySelector<HTMLDivElement>("#notification-empty");
+  const unreadLabel = root!.querySelector<HTMLElement>("#notification-unread-count");
+  if (!list) return;
+  list.replaceChildren();
+  if (empty) empty.hidden = inAppNotifications.length > 0;
+  if (unreadLabel) unreadLabel.textContent = `${unreadNotificationCount} sin leer`;
+
+  const priorityLabels: Record<string,string> = {
+    low: "Baja",
+    normal: "Normal",
+    high: "Alta",
+    urgent: "Urgente"
+  };
+  for (const notification of inAppNotifications) {
+    const card = element("article", `notification-card ${notification.read_at ? "notification-card--read" : "notification-card--unread"}`);
+    const main = element("div", "notification-main");
+    const heading = element("div", "notification-heading");
+    heading.append(element("strong", "notification-title", notification.title));
+    heading.append(element("span", `notification-priority notification-priority--${notification.priority}`, priorityLabels[notification.priority] ?? notification.priority));
+    main.append(heading);
+    main.append(element("p", "notification-body", notification.body));
+    main.append(element("small", "notification-meta", dateLabel(notification.created_at)));
+    const actions = element("div", "notification-actions");
+    if (!notification.read_at) {
+      const read = element("button", "button button--secondary button--small", "Marcar como leída");
+      read.type = "button";
+      read.addEventListener("click", () => void onMarkNotificationRead(notification.id));
+      actions.append(read);
+    } else {
+      actions.append(element("span", "notification-read-label", "Leída"));
+    }
+    card.append(main, actions);
+    list.append(card);
+  }
+}
+
+async function onMarkNotificationRead(notificationId: string): Promise<void> {
+  try {
+    await markInAppNotificationRead(accessToken, activeOrganizationId, notificationId);
+    await loadInAppNotifications();
+  } catch (error) {
+    setMessage(errorMessage(error), "error");
+  }
 }
 
 async function loadClientTasks(): Promise<void> {
@@ -741,6 +816,11 @@ async function boot(): Promise<void> {
     const userLabel = user.profile.email ?? user.profile.name ?? user.profile.sub ?? "Usuario";
     renderAppShell(userLabel);
     await loadOrganizations();
+    window.setInterval(() => {
+      if (activeOrganizationId && document.visibilityState === "visible") {
+        void loadInAppNotifications();
+      }
+    }, 60_000);
   } catch (error) {
     renderLogin(errorMessage(error));
   }
