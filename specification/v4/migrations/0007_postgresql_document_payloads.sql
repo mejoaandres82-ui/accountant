@@ -44,4 +44,24 @@ GRANT SELECT, INSERT ON documents.document_storage_objects
 GRANT SELECT, INSERT ON documents.document_storage_payloads
   TO nodaltra_api_runtime;
 
+-- The existing Cloudflare Hyperdrive logs in as nodaltra_app. Require it to be
+-- a non-privileged login, then permit only an explicit SET ROLE into the API
+-- runtime privilege profile. Fail closed if this login can bypass RLS.
+DO $
+DECLARE
+  v_super boolean;
+  v_bypass boolean;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nodaltra_app') THEN
+    SELECT rolsuper,rolbypassrls INTO v_super,v_bypass
+      FROM pg_roles WHERE rolname='nodaltra_app';
+    IF COALESCE(v_super,true) OR COALESCE(v_bypass,true) THEN
+      RAISE EXCEPTION 'nodaltra_app must not be SUPERUSER or BYPASSRLS';
+    END IF;
+    EXECUTE 'GRANT nodaltra_api_runtime TO nodaltra_app';
+  ELSE
+    RAISE EXCEPTION 'Expected Hyperdrive login role nodaltra_app does not exist';
+  END IF;
+END $;
+
 COMMIT;
