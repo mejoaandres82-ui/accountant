@@ -135,6 +135,9 @@ BEGIN
     RAISE EXCEPTION 'NODALTRA Agro integration credential is invalid or revoked' USING ERRCODE='42501';
   END IF;
 
+  -- Establish the resolved organization context before any organization-RLS table is read.
+  PERFORM set_config('app.organization_id',v_connection.organization_id::text,true);
+
   IF NOT EXISTS (
     SELECT 1 FROM tenancy.legal_entities le
     JOIN tenancy.organizations o ON o.id=le.organization_id
@@ -145,8 +148,6 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Mapped accounting legal entity is not active' USING ERRCODE='42501';
   END IF;
-
-  PERFORM set_config('app.organization_id',v_connection.organization_id::text,true);
 
   INSERT INTO integrations.inbox_events (
     organization_id,provider,external_event_id,payload_hash,status
