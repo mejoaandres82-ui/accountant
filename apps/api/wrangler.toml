@@ -4,17 +4,10 @@ compatibility_date = "2026-12-17"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
-# Rendered by scripts/deploy-preflight.mjs from the protected GitHub
-# production environment. Never reuse the shared nodaltra-postgres binding.
+# Database connection only; uploaded document bytes are stored in PostgreSQL.
 [[hyperdrive]]
 binding = "HYPERDRIVE"
 id = "__ACCOUNTING_HYPERDRIVE_ID__"
-
-# Private document quarantine only. Do not enable public access.
-[[r2_buckets]]
-binding = "DOCUMENTS"
-bucket_name = "nodaltra-accounting-documents"
-preview_bucket_name = "nodaltra-accounting-documents-preview"
 
 [vars]
 MAX_DOCUMENT_BYTES = "10485760"
