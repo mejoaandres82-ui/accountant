@@ -700,12 +700,12 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return createClientInvitation(request, env, invitationMatch[1]!, traceId);
   }
 
-  const notificationsMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/notifications$/);
+  const notificationsMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/notifications$/);
   if (request.method === "GET" && notificationsMatch) {
     return listInAppNotifications(request, env, notificationsMatch[1]!);
   }
 
-  const notificationReadMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/notifications\\/([^/]+)\\/read$/);
+  const notificationReadMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/notifications\/([^/]+)\/read$/);
   if (request.method === "PATCH" && notificationReadMatch) {
     return markInAppNotificationRead(request, env, notificationReadMatch[1]!, notificationReadMatch[2]!);
   }
