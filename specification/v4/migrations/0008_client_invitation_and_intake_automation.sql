@@ -77,25 +77,100 @@ CREATE INDEX IF NOT EXISTS ix_client_tasks_workbench
 ALTER TABLE practice.client_access_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE practice.client_access_invitations FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_client_access_invitations ON practice.client_access_invitations;
-CREATE POLICY tenant_client_access_invitations
-  ON practice.client_access_invitations
-  USING (organization_id=platform.current_organization_id())
-  WITH CHECK (organization_id=platform.current_organization_id());
--- Invitation redemption has no membership yet. This SELECT policy reveals at most
--- the single row matching the unguessable SHA-256 token hash placed in transaction context.
+DROP POLICY IF EXISTS client_access_invitations_select_scope ON practice.client_access_invitations;
+DROP POLICY IF EXISTS client_access_invitations_insert_staff ON practice.client_access_invitations;
+DROP POLICY IF EXISTS client_access_invitations_update_redemption ON practice.client_access_invitations;
 DROP POLICY IF EXISTS redeem_client_access_invitation ON practice.client_access_invitations;
+CREATE POLICY client_access_invitations_select_scope
+  ON practice.client_access_invitations
+  FOR SELECT
+  USING (
+    organization_id=platform.current_organization_id()
+    AND (
+      platform.has_permission('client.invite')
+      OR platform.has_permission('client.task.manage')
+      OR accepted_by_user_id=platform.current_user_id()
+    )
+  );
+-- Invitation redemption has no membership yet. This policy allows only the row
+-- whose high-entropy hash is supplied to the security-definer redemption function.
 CREATE POLICY redeem_client_access_invitation
   ON practice.client_access_invitations
   FOR SELECT
   USING (token_hash=current_setting('app.client_invitation_token_hash',true));
+CREATE POLICY client_access_invitations_insert_staff
+  ON practice.client_access_invitations
+  FOR INSERT
+  WITH CHECK (
+    organization_id=platform.current_organization_id()
+    AND platform.has_permission('client.invite')
+  );
+CREATE POLICY client_access_invitations_update_redemption
+  ON practice.client_access_invitations
+  FOR UPDATE
+  USING (
+    organization_id=platform.current_organization_id()
+    AND (
+      platform.has_permission('client.invite')
+      OR token_hash=current_setting('app.client_invitation_token_hash',true)
+    )
+  )
+  WITH CHECK (
+    organization_id=platform.current_organization_id()
+    AND (
+      platform.has_permission('client.invite')
+      OR accepted_by_user_id=platform.current_user_id()
+    )
+  );
 
 ALTER TABLE practice.client_request_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE practice.client_request_tasks FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_client_request_tasks ON practice.client_request_tasks;
-CREATE POLICY tenant_client_request_tasks
+DROP POLICY IF EXISTS client_request_tasks_select_scope ON practice.client_request_tasks;
+DROP POLICY IF EXISTS client_request_tasks_insert_staff ON practice.client_request_tasks;
+DROP POLICY IF EXISTS client_request_tasks_update_scope ON practice.client_request_tasks;
+CREATE POLICY client_request_tasks_select_scope
   ON practice.client_request_tasks
-  USING (organization_id=platform.current_organization_id())
-  WITH CHECK (organization_id=platform.current_organization_id());
+  FOR SELECT
+  USING (
+    organization_id=platform.current_organization_id()
+    AND (
+      platform.has_permission('client.task.manage')
+      OR assigned_client_user_id=platform.current_user_id()
+    )
+  );
+CREATE POLICY client_request_tasks_insert_staff
+  ON practice.client_request_tasks
+  FOR INSERT
+  WITH CHECK (
+    organization_id=platform.current_organization_id()
+    AND platform.has_permission('client.task.manage')
+  );
+CREATE POLICY client_request_tasks_update_scope
+  ON practice.client_request_tasks
+  FOR UPDATE
+  USING (
+    organization_id=platform.current_organization_id()
+    AND (
+      platform.has_permission('client.task.manage')
+      OR assigned_client_user_id=platform.current_user_id()
+      OR EXISTS (
+        SELECT 1
+          FROM practice.client_access_invitations i
+         WHERE i.organization_id=practice.client_request_tasks.organization_id
+           AND i.id=practice.client_request_tasks.invitation_id
+           AND i.status='pending'
+           AND i.token_hash=current_setting('app.client_invitation_token_hash',true)
+      )
+    )
+  )
+  WITH CHECK (
+    organization_id=platform.current_organization_id()
+    AND (
+      platform.has_permission('client.task.manage')
+      OR assigned_client_user_id=platform.current_user_id()
+    )
+  );
 
 INSERT INTO security.role_permissions(role_key,permission_key,effect) VALUES
   ('accountant','client.invite','allow'),
@@ -261,6 +336,8 @@ BEGIN
         || jsonb_build_array(v_invite.legal_entity_id::text),
       true
     );
+
+  PERFORM set_config('app.user_id',v_user_id::text,true);
 
   UPDATE practice.client_access_invitations
      SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
