@@ -38,6 +38,7 @@ ALTER TABLE practice.in_app_notifications FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS in_app_notifications_select_own ON practice.in_app_notifications;
 DROP POLICY IF EXISTS in_app_notifications_update_own ON practice.in_app_notifications;
 DROP POLICY IF EXISTS in_app_notifications_worker_insert ON practice.in_app_notifications;
+DROP POLICY IF EXISTS in_app_notifications_worker_select ON practice.in_app_notifications;
 
 CREATE POLICY in_app_notifications_select_own
   ON practice.in_app_notifications
@@ -65,6 +66,12 @@ CREATE POLICY in_app_notifications_worker_insert
   FOR INSERT
   WITH CHECK (current_user='nodaltra_worker_runtime');
 
+-- The non-login worker may read rows only to enforce idempotent ON CONFLICT checks.
+CREATE POLICY in_app_notifications_worker_select
+  ON practice.in_app_notifications
+  FOR SELECT
+  USING (current_user='nodaltra_worker_runtime');
+
 ALTER TABLE identity.memberships ENABLE ROW LEVEL SECURITY;
 ALTER TABLE identity.memberships FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS worker_read_memberships_for_notifications ON identity.memberships;
@@ -89,8 +96,8 @@ INSERT INTO security.role_permissions(role_key,permission_key,effect) VALUES
 ON CONFLICT(role_key,permission_key) DO UPDATE SET effect=EXCLUDED.effect;
 
 GRANT USAGE ON SCHEMA practice,identity,security,platform TO nodaltra_worker_runtime;
-GRANT SELECT ON identity.users,identity.memberships,security.role_permissions,practice.client_request_tasks
-  TO nodaltra_worker_runtime;
+GRANT SELECT ON identity.users,identity.memberships,security.role_permissions,practice.client_request_tasks,
+  practice.in_app_notifications TO nodaltra_worker_runtime;
 GRANT INSERT ON practice.in_app_notifications TO nodaltra_worker_runtime;
 GRANT EXECUTE ON FUNCTION platform.current_organization_id(),platform.current_user_id(),platform.has_permission(text)
   TO nodaltra_worker_runtime;
