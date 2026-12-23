@@ -117,7 +117,7 @@ Migration `0008_client_invitation_and_intake_automation.sql` adds a tenant-scope
 - Client must authenticate through OIDC with the exact invited email and `email_verified=true`; the redemption function assigns the least-privilege `client_portal` role with explicit legal-entity scopes.
 - Seven starter requirements are created automatically. Each client submission must be tied to an open task, match its legal entity and expected document type, and use a supported customer-managed HTTPS link.
 - The accountant reviews each submitted task and accepts it or asks for a correction with a written reason. Events are written to audit and outbox.
-- The UI provides copy-link and WhatsApp share actions. **No outbound email or WhatsApp Business sender is configured**; the outbox records events but there is no production notification delivery worker in this release.
+- The UI provides copy-link and WhatsApp share actions. **No outbound email or WhatsApp Business sender is configured.** The scheduled in-app due-date and review notification engine is documented in section 8; the outbox is not an external message delivery receipt.
 - The workflow confirms checklist receipt/review only. It does not inspect file content, validate CFDI/SAT data, run OCR, confirm provider ACLs, post journals or file taxes.
 
 Treat the invitation URL as a one-time credential. Share it only with the invited email address. Do not place it in public tickets, group chats or shared channels. The API stores only the token hash, but the URL in the accountant's browser and messaging history remains sensitive.
