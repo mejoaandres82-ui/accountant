@@ -49,6 +49,10 @@ export function parseExternalDocumentReference(value: unknown): ExternalDocument
     throw new HttpError(400, "UNSAFE_DOCUMENT_URL", "Only HTTPS links without credentials, custom ports or fragments are allowed.");
   }
 
+  if (url.toString().length > 2048) {
+    throw new HttpError(400, "INVALID_DOCUMENT_URL", "The normalized source URL exceeds 2048 characters.");
+  }
+
   const host = url.hostname.toLowerCase();
   let sourceProvider: ExternalDocumentProvider | null = null;
   if (host === "drive.google.com" || host === "docs.google.com") sourceProvider = "google_drive";
