@@ -305,7 +305,7 @@ BEGIN
         USING ERRCODE='23505';
     END IF;
     INSERT INTO identity.users(email,display_name,auth_subject,status)
-    VALUES (lower(trim(p_email))::citext,trim(p_display_name),p_auth_subject,'active')
+    VALUES (lower(trim(p_email)),trim(p_display_name),p_auth_subject,'active')
     RETURNING id INTO v_user_id;
   END IF;
 
