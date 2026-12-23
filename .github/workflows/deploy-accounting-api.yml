@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_production:
-        description: "Confirm that this deploy targets the dedicated accounting production database and private R2 bucket."
+        description: "Deploy the R2-free Accounting API to the existing NODALTRA Supabase PostgreSQL connection."
         required: true
         type: boolean
         default: false
@@ -30,6 +30,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       ACCOUNTING_DATABASE_URL: ${{ secrets.ACCOUNTING_DATABASE_URL }}
       ACCOUNTING_HYPERDRIVE_ID: ${{ vars.ACCOUNTING_HYPERDRIVE_ID }}
+      ACCOUNTING_ALLOW_SHARED_HYPERDRIVE: "true"
       OIDC_ISSUER: ${{ vars.OIDC_ISSUER }}
       OIDC_AUDIENCE: ${{ vars.OIDC_AUDIENCE }}
       OIDC_JWKS_URL: ${{ vars.OIDC_JWKS_URL }}
@@ -46,7 +47,7 @@ jobs:
           sudo apt-get install -y postgresql-client
       - name: Install pinned API toolchain
         run: npm install --no-audit --no-fund
-      - name: Validate production resources and render Wrangler config
+      - name: Validate Cloudflare connection and resolve OIDC from existing NODALTRA auth
         run: node scripts/deploy-preflight.mjs
       - name: Typecheck and unit tests
         run: |
@@ -54,7 +55,7 @@ jobs:
           npm test
       - name: Validate deployment package without publishing
         run: npx wrangler deploy --dry-run
-      - name: Apply checksummed migrations to the dedicated empty accounting database
+      - name: Apply checksummed migrations (refuses unknown pre-existing application schema)
         run: bash scripts/apply-migrations.sh
       - name: Assert production schema and RLS coverage (read-only)
         run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/schema-assertions.sql
