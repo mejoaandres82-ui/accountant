@@ -35,13 +35,13 @@ async function establishIntegrationManager(request: Request, env: Env, organizat
     }
     return context[0];
   });
-  return { auth, organizationId, actor: rows };
+  return { organizationId, actor: rows };
 }
 
 export async function createNodaltraAgroConnection(
   request: Request, env: Env, organizationIdRaw: string, traceId: string
 ): Promise<Response> {
-  const { auth, organizationId, actor } = await establishIntegrationManager(request, env, organizationIdRaw);
+  const { organizationId, actor } = await establishIntegrationManager(request, env, organizationIdRaw);
   let body: unknown;
   try { body = await request.json(); }
   catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
@@ -112,7 +112,7 @@ export async function listNodaltraAgroConnections(
 export async function revokeNodaltraAgroConnection(
   request: Request, env: Env, organizationIdRaw: string, traceId: string
 ): Promise<Response> {
-  const { auth, organizationId, actor } = await establishIntegrationManager(request, env, organizationIdRaw);
+  const { organizationId, actor } = await establishIntegrationManager(request, env, organizationIdRaw);
   let body: unknown;
   try { body = await request.json(); }
   catch { throw new HttpError(400, "INVALID_JSON", "A valid JSON request body is required."); }
