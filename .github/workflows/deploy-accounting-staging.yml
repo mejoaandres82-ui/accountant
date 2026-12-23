@@ -1,0 +1,127 @@
+name: Deploy Accountant staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_staging:
+        description: "Confirm deployment to the isolated staging database using synthetic test data only."
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nodaltra-accounting-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ inputs.confirm_staging }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: staging
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ACCOUNTING_DATABASE_URL: ${{ secrets.ACCOUNTING_DATABASE_URL }}
+      ACCOUNTING_HYPERDRIVE_ID: ${{ vars.ACCOUNTING_HYPERDRIVE_ID }}
+      OIDC_ISSUER: ${{ vars.OIDC_ISSUER }}
+      OIDC_AUDIENCE: ${{ vars.OIDC_AUDIENCE }}
+      OIDC_JWKS_URL: ${{ vars.OIDC_JWKS_URL }}
+      CORS_ORIGINS: ${{ vars.CORS_ORIGINS }}
+      WORKER_BASE_URL: ${{ vars.WORKER_BASE_URL }}
+      EXPECTED_HYPERDRIVE_NAME: nodaltra-accounting-staging-postgres
+      WRANGLER_CONFIG_PATH: wrangler.staging.toml
+      PORTAL_BASE_URL: ${{ vars.PORTAL_BASE_URL }}
+      VITE_OIDC_CLIENT_ID: ${{ vars.VITE_OIDC_CLIENT_ID }}
+      VITE_OIDC_REDIRECT_URI: ${{ vars.VITE_OIDC_REDIRECT_URI }}
+      VITE_OIDC_POST_LOGOUT_REDIRECT_URI: ${{ vars.VITE_OIDC_POST_LOGOUT_REDIRECT_URI }}
+      VITE_OIDC_SCOPE: ${{ vars.VITE_OIDC_SCOPE }}
+      VITE_OIDC_RESOURCE: ${{ vars.VITE_OIDC_RESOURCE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Validate staging environment wiring
+        run: |
+          set -euo pipefail
+          for name in OIDC_ISSUER OIDC_AUDIENCE OIDC_JWKS_URL CORS_ORIGINS WORKER_BASE_URL PORTAL_BASE_URL VITE_OIDC_CLIENT_ID VITE_OIDC_REDIRECT_URI VITE_OIDC_POST_LOGOUT_REDIRECT_URI; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing required staging environment variable: $name" >&2
+              exit 1
+            fi
+          done
+          node --input-type=module -e '
+            const origin = process.env.PORTAL_BASE_URL;
+            const url = new URL(origin);
+            if (url.protocol !== "https:" || url.origin !== origin || url.pathname !== "/" || url.search || url.hash) process.exit(1);
+          '
+          test "$CORS_ORIGINS" = "$PORTAL_BASE_URL"
+          test "$VITE_OIDC_REDIRECT_URI" = "$PORTAL_BASE_URL/auth/callback"
+          test "$VITE_OIDC_POST_LOGOUT_REDIRECT_URI" = "$PORTAL_BASE_URL"
+      - name: Install pinned API toolchain
+        run: npm install --no-audit --no-fund
+      - name: Validate dedicated database, Hyperdrive, OIDC and CORS
+        run: node scripts/deploy-preflight.mjs
+      - name: API typecheck and tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Validate staging Worker bundle
+        run: npx wrangler deploy --config wrangler.staging.toml --dry-run
+      - name: Apply checksummed migrations to isolated staging PostgreSQL
+        run: bash scripts/apply-migrations.sh
+      - name: Grant and verify least-privilege API runtime role
+        run: bash scripts/bootstrap-runtime-role.sh
+      - name: Assert staging schema and RLS coverage
+        run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/schema-assertions.sql
+      - name: Verify client onboarding and task isolation against staging
+        run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/client-automation-assertions.sql
+      - name: Verify notification dispatch and recipient isolation against staging
+        run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/notification-dispatch.sql
+      - name: Verify tenant isolation and append-only audit against staging
+        run: psql "$ACCOUNTING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f ../../tests/postgres/tenant-isolation.sql
+      - name: Deploy isolated staging API Worker
+        run: npx wrangler deploy --config wrangler.staging.toml
+      - name: Verify API liveness and database readiness
+        run: |
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 "$WORKER_BASE_URL/health/live"
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 "$WORKER_BASE_URL/health/ready"
+      - name: Install portal dependencies, typecheck and build
+        working-directory: apps/portal
+        env:
+          VITE_API_BASE_URL: ${{ vars.WORKER_BASE_URL }}
+          VITE_OIDC_AUTHORITY: ${{ vars.OIDC_ISSUER }}
+          VITE_OIDC_CLIENT_ID: ${{ vars.VITE_OIDC_CLIENT_ID }}
+          VITE_OIDC_SCOPE: ${{ vars.VITE_OIDC_SCOPE || 'openid profile email' }}
+          VITE_OIDC_AUDIENCE: ${{ vars.OIDC_AUDIENCE }}
+          VITE_OIDC_RESOURCE: ${{ vars.VITE_OIDC_RESOURCE }}
+          VITE_OIDC_REDIRECT_URI: ${{ vars.VITE_OIDC_REDIRECT_URI }}
+          VITE_OIDC_POST_LOGOUT_REDIRECT_URI: ${{ vars.VITE_OIDC_POST_LOGOUT_REDIRECT_URI }}
+        run: |
+          npm install --no-audit --no-fund
+          npm run typecheck
+          npm run build
+      - name: Deploy static portal to its own staging Worker
+        working-directory: apps/portal
+        run: ../api/node_modules/.bin/wrangler deploy --config wrangler.staging.toml
+      - name: Verify portal root and OIDC callback route
+        run: |
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 "$PORTAL_BASE_URL/"
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 -H "Sec-Fetch-Mode: navigate" "$PORTAL_BASE_URL/auth/callback"
+
+  skipped-without-confirmation:
+    if: ${{ !inputs.confirm_staging }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Staging deploy skipped. Re-run with confirm_staging=true after the staging environment is configured."

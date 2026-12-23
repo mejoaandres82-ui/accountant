@@ -44,6 +44,10 @@ jobs:
             echo "Applying $migration"
             psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f "$migration"
           done
+      - name: Verify least-privilege Hyperdrive login membership
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/runtime-login-role.sql
       - name: Verify schema and RLS coverage
         env:
           PGPASSWORD: postgres

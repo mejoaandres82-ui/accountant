@@ -1,0 +1,31 @@
+name = "nodaltra-accounting-api-staging"
+main = "src/index.ts"
+compatibility_date = "2026-12-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "__ACCOUNTING_HYPERDRIVE_ID__"
+
+[vars]
+OIDC_ISSUER = "__OIDC_ISSUER__"
+OIDC_AUDIENCE = "__OIDC_AUDIENCE__"
+OIDC_JWKS_URL = "__OIDC_JWKS_URL__"
+CORS_ORIGINS = "__CORS_ORIGINS__"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+
+[triggers]
+crons = ["*/15 * * * *"]

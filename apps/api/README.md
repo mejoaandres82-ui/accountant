@@ -21,7 +21,7 @@ Production is configured through the GitHub Environment named `production`; do n
 **GitHub Environment secrets**
 - `CLOUDFLARE_API_TOKEN`: narrowly scoped token for Workers deployment and Hyperdrive reads.
 - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID.
-- `ACCOUNTING_DATABASE_URL`: direct TLS Postgres URL used only to apply checksummed migrations.
+- `ACCOUNTING_DATABASE_URL`: direct TLS Postgres URL used only to apply checksummed migrations; the migration identity is distinct from the Hyperdrive application login.
 
 **GitHub Environment variables**
 - `ACCOUNTING_HYPERDRIVE_ID`: dedicated Hyperdrive ID; the configuration must be named `nodaltra-accounting-postgres`.
@@ -29,7 +29,7 @@ Production is configured through the GitHub Environment named `production`; do n
 - `CORS_ORIGINS`: exact HTTPS origins, comma-separated; wildcard origins are rejected.
 - `WORKER_BASE_URL`: exact HTTPS Worker origin used for post-deploy health checks.
 
-The deploy preflight verifies that the dedicated Hyperdrive origin host/database match the direct migration URL and that TLS is required. It refuses to reuse the shared `nodaltra-postgres` resource. R2 is neither bound nor checked. See [production launch checklist](../../docs/PRODUCTION_LAUNCH.md).
+The deploy preflight verifies that the dedicated Hyperdrive origin host/database match the direct migration URL, TLS is required, and Hyperdrive uses `nodaltra_accounting_login`. The login inherits `nodaltra_api_runtime`; the latter remains `NOLOGIN`. The workflow refuses to reuse the shared `nodaltra-postgres` resource. R2 is neither bound nor checked. See [production launch checklist](../../docs/PRODUCTION_LAUNCH.md).
 
 ## Local verification
 
@@ -42,7 +42,7 @@ node scripts/deploy-preflight.mjs # requires the production environment values
 
 For a deliberate production release, the GitHub Actions workflow `.github/workflows/deploy-accounting-api.yml` requires a manual dispatch with `confirm_production=true`. It performs preflight, typecheck/tests, Wrangler dry-run, checksummed PostgreSQL migrations, Worker deploy, and liveness/readiness smoke checks.
 
-The migration runner is designed for a newly provisioned, dedicated, empty database. It creates `public.nodaltra_schema_migrations`, records each migration's SHA-256, skips an already-applied identical migration, and refuses checksum drift or a non-empty untracked database.
+After migrations, `scripts/bootstrap-runtime-role.sh` grants the separate least-privilege Hyperdrive login membership in `nodaltra_api_runtime` and verifies its safe role attributes. The migration runner is designed for a newly provisioned, dedicated, empty database. It creates `public.nodaltra_schema_migrations`, records each migration's SHA-256, skips an already-applied identical migration, and refuses checksum drift or a non-empty untracked database.
 
 ## Security boundaries
 

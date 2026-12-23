@@ -5,6 +5,8 @@
 **Portal:** `apps/portal` → static HTTPS hosting  
 **Current release class:** no-object-storage customer-managed document references; not a complete accounting product.
 
+Staging deployment is documented separately in [STAGING_SETUP.md](STAGING_SETUP.md). It uses its own synthetic-data database, Hyperdrive, API Worker and portal Worker; it must never reuse the shared NODALTRA database.
+
 ## 1. Active storage decision
 
 **Cloudflare R2 is intentionally outside the active scope and is not a launch prerequisite.** The company will not provision a bucket, bind R2, or incur object-storage charges until revenue or a dedicated budget justifies it.
@@ -61,12 +63,13 @@ Never commit these values or paste them into GitHub issues.
 ### Required infrastructure
 
 1. Provision a separate PostgreSQL database for Accounting OS. Do not reuse another product's database or the shared `nodaltra-postgres` configuration.
-2. Create dedicated Hyperdrive named `nodaltra-accounting-postgres` with TLS enabled.
-3. Verify the direct migration URL resolves to the same database as Hyperdrive.
-4. Configure a real OIDC provider and register the portal as a public SPA client using Authorization Code + PKCE.
-5. Deploy the portal static build to an HTTPS origin and add that exact origin to API CORS.
-6. Configure the GitHub Environment `production` and protected secrets/variables.
-7. Provision the first organization, legal entity and initial staff identities through a controlled administrative procedure; client membership is then created by the one-time invitation workflow.
+2. Create a dedicated login role named `nodaltra_accounting_login` with `LOGIN INHERIT`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION` and `NOBYPASSRLS`. Never make `nodaltra_api_runtime` a login role; migrations create it as `NOLOGIN`.
+3. Create dedicated Hyperdrive named `nodaltra-accounting-postgres` with TLS enabled and origin user `nodaltra_accounting_login`. The production workflow grants that login membership in `nodaltra_api_runtime` after migrations.
+4. Verify the direct migration URL resolves to the same database host/port/name as Hyperdrive; the migration URL uses an administrative migration identity, Hyperdrive uses the least-privilege application login.
+5. Configure a real OIDC provider and register the portal as a public SPA client using Authorization Code + PKCE.
+6. Deploy the portal static build to an HTTPS origin and add that exact origin to API CORS.
+7. Configure the GitHub Environment `production` and protected secrets/variables.
+8. Provision the first organization, legal entity and initial staff identities through a controlled administrative procedure; client membership is then created by the one-time invitation workflow.
 
 **No R2 bucket, R2 binding, R2 token permission or R2 spend is needed for this release mode.**
 
