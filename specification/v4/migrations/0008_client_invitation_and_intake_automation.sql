@@ -117,7 +117,8 @@ CREATE OR REPLACE FUNCTION platform.accept_client_invitation(
   p_token_hash text,
   p_auth_subject text,
   p_email text,
-  p_display_name text
+  p_display_name text,
+  p_trace_id uuid
 )
 RETURNS TABLE (
   organization_id uuid,
@@ -134,8 +135,173 @@ DECLARE
   v_user_id uuid;
   v_existing_subject text;
   v_existing_status text;
+  v_organization_name text;
 BEGIN
-  IF p_token_hash !~ '^[a-f0-9]{64}$'
+  IF p_token_hash !~ '^[a-f0-9]{64}
+     OR length(p_auth_subject)>255
+     OR NULLIF(trim(p_email),'') IS NULL
+     OR length(p_email)>320
+     OR NULLIF(trim(p_display_name),'') IS NULL
+     OR length(p_display_name)>160 THEN
+    RAISE EXCEPTION 'Invalid invitation redemption input' USING ERRCODE='22023';
+  END IF;
+
+  PERFORM set_config('app.client_invitation_token_hash',p_token_hash,true);
+  SELECT * INTO v_invite
+    FROM practice.client_access_invitations i
+   WHERE i.token_hash=p_token_hash
+   FOR UPDATE;
+
+  IF NOT FOUND
+     OR v_invite.status = 'revoked'
+     OR lower(v_invite.email::text) <> lower(trim(p_email)) THEN
+    RAISE EXCEPTION 'Invitation is invalid, revoked, or belongs to another email'
+      USING ERRCODE='42501';
+  END IF;
+
+  -- Idempotent retry: a response may be lost after the one-time redemption committed.
+  -- Only the same active OIDC identity may replay the already accepted invitation.
+  IF v_invite.status = 'accepted' THEN
+    SELECT u.id INTO v_user_id
+      FROM identity.users u
+     WHERE u.id=v_invite.accepted_by_user_id
+       AND u.auth_subject=p_auth_subject
+       AND lower(u.email::text)=lower(trim(p_email))
+       AND u.status='active';
+    IF v_user_id IS NULL THEN
+      RAISE EXCEPTION 'Invitation was already used by another identity'
+        USING ERRCODE='42501';
+    END IF;
+    SELECT o.legal_name INTO v_organization_name
+      FROM tenancy.organizations o
+     WHERE o.id=v_invite.organization_id AND o.status='active';
+    IF v_organization_name IS NULL THEN
+      RAISE EXCEPTION 'The invited organization is not active' USING ERRCODE='42501';
+    END IF;
+    RETURN QUERY SELECT v_invite.organization_id,v_invite.legal_entity_id,v_user_id,v_organization_name;
+    RETURN;
+  END IF;
+
+  IF v_invite.status <> 'pending' OR v_invite.expires_at <= now() THEN
+    RAISE EXCEPTION 'Invitation is expired or already used' USING ERRCODE='42501';
+  END IF;
+
+  SELECT o.legal_name INTO v_organization_name
+    FROM tenancy.organizations o
+   WHERE o.id=v_invite.organization_id AND o.status='active';
+  IF v_organization_name IS NULL THEN
+    RAISE EXCEPTION 'The invited organization is not active' USING ERRCODE='42501';
+  END IF;
+
+  PERFORM set_config('app.organization_id',v_invite.organization_id::text,true);
+
+  SELECT u.id,u.auth_subject,u.status
+    INTO v_user_id,v_existing_subject,v_existing_status
+    FROM identity.users u
+   WHERE lower(u.email::text)=lower(trim(p_email))
+   ORDER BY u.created_at
+   LIMIT 1
+   FOR UPDATE;
+
+  IF v_user_id IS NOT NULL THEN
+    IF v_existing_status='disabled' THEN
+      RAISE EXCEPTION 'Disabled identities cannot be activated by an invitation'
+        USING ERRCODE='42501';
+    END IF;
+    IF v_existing_subject <> p_auth_subject AND v_existing_status='active' THEN
+      RAISE EXCEPTION 'Email is already bound to a different active identity'
+        USING ERRCODE='42501';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM identity.users u
+       WHERE u.auth_subject=p_auth_subject AND u.id<>v_user_id
+    ) THEN
+      RAISE EXCEPTION 'Identity subject is already bound to another user'
+        USING ERRCODE='23505';
+    END IF;
+    UPDATE identity.users
+       SET auth_subject=p_auth_subject,display_name=trim(p_display_name),status='active'
+     WHERE id=v_user_id;
+  ELSE
+    IF EXISTS (SELECT 1 FROM identity.users u WHERE u.auth_subject=p_auth_subject) THEN
+      RAISE EXCEPTION 'Identity subject is already bound to another user'
+        USING ERRCODE='23505';
+    END IF;
+    INSERT INTO identity.users(email,display_name,auth_subject,status)
+    VALUES (lower(trim(p_email))::citext,trim(p_display_name),p_auth_subject,'active')
+    RETURNING id INTO v_user_id;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM identity.memberships m
+     WHERE m.organization_id=v_invite.organization_id
+       AND m.user_id=v_user_id
+       AND m.status='active'
+       AND m.role_key<>'client_portal'
+  ) THEN
+    RAISE EXCEPTION 'An existing staff membership cannot be converted through a client invitation'
+      USING ERRCODE='42501';
+  END IF;
+
+  INSERT INTO identity.memberships(organization_id,user_id,role_key,scopes,status)
+  VALUES (
+    v_invite.organization_id,
+    v_user_id,
+    'client_portal',
+    jsonb_build_object('legalEntityIds',jsonb_build_array(v_invite.legal_entity_id::text)),
+    'active'
+  )
+  ON CONFLICT (organization_id,user_id,role_key)
+  DO UPDATE SET
+    status='active',
+    scopes=jsonb_set(
+      COALESCE(identity.memberships.scopes,'{}'::jsonb),
+      '{legalEntityIds}',
+      COALESCE(identity.memberships.scopes->'legalEntityIds','[]'::jsonb)
+        || jsonb_build_array(v_invite.legal_entity_id::text),
+      true
+    );
+
+  UPDATE practice.client_access_invitations
+     SET status='accepted',accepted_by_user_id=v_user_id,accepted_at=now()
+   WHERE id=v_invite.id AND organization_id=v_invite.organization_id AND status='pending';
+
+  UPDATE practice.client_request_tasks
+     SET assigned_client_user_id=v_user_id,updated_at=now()
+   WHERE invitation_id=v_invite.id AND organization_id=v_invite.organization_id
+     AND assigned_client_user_id IS NULL;
+
+  -- Keep membership creation, invitation consumption and event delivery intent atomic.
+  INSERT INTO audit.audit_events
+    (organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata)
+  VALUES
+    (v_invite.organization_id,'user',v_user_id::text,'client.invitation_accepted',
+     'client_invitation',v_invite.id,p_trace_id,
+     jsonb_build_object('legalEntityId',v_invite.legal_entity_id));
+
+  INSERT INTO integrations.outbox_events
+    (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count)
+  VALUES
+    (v_invite.organization_id,'client_invitation',v_invite.id,'client.invitation.accepted',
+     jsonb_build_object('userId',v_user_id,'legalEntityId',v_invite.legal_entity_id),now(),0);
+
+  INSERT INTO security.events
+    (organization_id,actor_type,actor_id,event_type,severity,outcome,object_ref,trace_id,metadata)
+  VALUES
+    (v_invite.organization_id,'user',v_user_id::text,'CLIENT_INVITATION_ACCEPTED',
+     'INFO','SUCCESS',v_invite.id::text,p_trace_id,
+     jsonb_build_object('legalEntityId',v_invite.legal_entity_id));
+
+  RETURN QUERY SELECT v_invite.organization_id,v_invite.legal_entity_id,v_user_id,v_organization_name;
+END;
+$;
+
+GRANT EXECUTE ON FUNCTION platform.accept_client_invitation(text,text,text,text,uuid) TO nodaltra_api_runtime;
+REVOKE ALL ON FUNCTION platform.accept_client_invitation(text,text,text,text,uuid) FROM PUBLIC;
+
+COMMIT;
+
+     OR p_trace_id IS NULL
      OR NULLIF(trim(p_auth_subject),'') IS NULL
      OR length(p_auth_subject)>255
      OR NULLIF(trim(p_email),'') IS NULL
