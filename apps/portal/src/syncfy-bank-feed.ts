@@ -169,7 +169,6 @@ export function createSyncfyBankFeedPanel(
   helper.style.cssText = "font-size:12px;color:#64748b";
 
   let widget: SyncfyWidgetInstance | null = null;
-  let widgetOpen = false;
 
   async function getLocalBankAccounts(): Promise<LocalBankAccount[]> {
     const data = await request<LocalAccountsResponse>(
@@ -320,7 +319,6 @@ export function createSyncfyBankFeedPanel(
         }
       };
       widget = new window.SyncfyWidget(params);
-      widget.on("opened", () => { widgetOpen = true; });
       widget.on("status", () => {
         status.textContent = "Syncfy está conectando y sincronizando la institución. Mantén esta ventana abierta hasta finalizar.";
       });
@@ -360,11 +358,9 @@ export function createSyncfyBankFeedPanel(
         status.textContent = "Syncfy reportó un error de conexión. Vuelve a intentarlo o revisa la autenticación.";
       });
       widget.on("closed", () => {
-        widgetOpen = false;
         widgetMount.style.minHeight = "0";
       });
       widget.open();
-      widgetOpen = true;
       status.textContent = session.mode === "sandbox"
         ? "Modo sandbox de Syncfy. Utiliza datos de prueba."
         : "Modo producción de Syncfy. El titular debe autorizar la institución.";
