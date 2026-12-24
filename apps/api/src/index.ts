@@ -1,5 +1,6 @@
 import { createAccountingProposal, listAccountingProposals, reviewAccountingProposal, resubmitAccountingProposal } from "./accounting-proposal-api";
 import { createBankAccount, getBankStatementBatch, importBankStatementCsv, listBankAccounts, reviewReconciliationMatch, setBankAccountLedgerMapping, verifyBankAccount } from "./bank-statement-import-api";
+import { ingestBankFeedWebhook, listBankFeedConnections, registerBankFeedConnection } from "./bank-feed-ingestion";
 import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
@@ -758,6 +759,19 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const reconciliationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/bank-reconciliation\/preview$/);
   if (request.method === "POST" && reconciliationMatch) {
     return previewBankReconciliation(request, env, reconciliationMatch[1]!);
+  }
+
+  const bankFeedWebhookMatch = url.pathname.match(/^\\/api\\/v1\\/integrations\\/bank-feeds\\/([^/]+)\\/events$/);
+  if (request.method === "POST" && bankFeedWebhookMatch) {
+    return ingestBankFeedWebhook(request, env, bankFeedWebhookMatch[1]!);
+  }
+
+  const bankFeedConnectionsRouteMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/treasury\\/bank-feed-connections$/);
+  if (request.method === "GET" && bankFeedConnectionsRouteMatch) {
+    return listBankFeedConnections(request, env, bankFeedConnectionsRouteMatch[1]!);
+  }
+  if (request.method === "POST" && bankFeedConnectionsRouteMatch) {
+    return registerBankFeedConnection(request, env, bankFeedConnectionsRouteMatch[1]!, traceId);
   }
 
   const bankAccountsRouteMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts$/);
