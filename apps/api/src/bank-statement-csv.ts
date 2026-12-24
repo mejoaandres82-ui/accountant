@@ -54,17 +54,18 @@ function inferDelimiter(line: string): string {
 function parseRows(content: string): string[][] {
   if (content.length > 2_000_000) throw new HttpError(413, "CSV_TOO_LARGE", "CSV files are limited to 2 MB.");
   if (!content.trim() || content.includes("\u0000")) throw new HttpError(400, "CSV_EMPTY_OR_INVALID", "The CSV file is empty or invalid.");
-  const firstLine = content.split(/\r\n|\n|\r/, 1)[0] ?? "";
+  const normalizedContent = content.replace(/^\uFEFF/, "");
+  const firstLine = normalizedContent.split(/\r\n|\n|\r/, 1)[0] ?? "";
   const delimiter = inferDelimiter(firstLine);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
   let quoted = false;
 
-  for (let i = 0; i < content.length; i++) {
-    const char = content[i]!;
+  for (let i = 0; i < normalizedContent.length; i++) {
+    const char = normalizedContent[i]!;
     if (quoted) {
-      if (char === '"' && content[i + 1] === '"') {
+      if (char === '"' && normalizedContent[i + 1] === '"') {
         field += '"';
         i++;
       } else if (char === '"') {
@@ -81,7 +82,7 @@ function parseRows(content: string): string[][] {
       row.push(field);
       field = "";
     } else if (char === "\n" || char === "\r") {
-      if (char === "\r" && content[i + 1] === "\n") i++;
+      if (char === "\r" && normalizedContent[i + 1] === "\n") i++;
       row.push(field);
       if (row.some(value => value.trim() !== "")) rows.push(row);
       row = [];
