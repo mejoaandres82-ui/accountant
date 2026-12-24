@@ -1,6 +1,6 @@
 import { suggestClassification, type ClassificationInput, type ClassificationRule } from "./classification-suggestions";
 import { reconcileBankLedger, type ReconciliationRow } from "./bank-reconciliation";
-import { newReview, type ProposalReview } from "./proposal-review";
+import { newReview, decideReview, type ReviewDecision, type ProposalReview } from "./proposal-review";
 
 // In-memory proposal assembly. Persistence and posting are intentionally separate.
 export interface AccountingProposal {
@@ -29,4 +29,11 @@ export function assembleProposal(input: {
   if (reconciliation.requiresReview) blockingIssues.push("RECONCILIATION_REVIEW");
   return { id: input.id, legalEntityId: input.legalEntityId, period: input.period,
     classifications, reconciliation, review: newReview(input.id), blockingIssues, postingAllowed: false };
+}
+
+/** A blocked proposal cannot be approved. Approval still never posts to the ledger. */
+export function reviewProposal(proposal: AccountingProposal, expectedRevision: number, actorId: string,
+  decision: ReviewDecision, note: string | null = null): AccountingProposal {
+  if (decision === "approve" && proposal.blockingIssues.length) throw new Error("Proposal has blocking issues");
+  return { ...proposal, review: decideReview(proposal.review, expectedRevision, actorId, decision, note) };
 }
