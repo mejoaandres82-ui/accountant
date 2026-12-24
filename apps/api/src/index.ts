@@ -1,5 +1,5 @@
 import { createAccountingProposal, listAccountingProposals, reviewAccountingProposal, resubmitAccountingProposal } from "./accounting-proposal-api";
-import { getBankStatementBatch, importBankStatementCsv, listBankAccounts, reviewReconciliationMatch, setBankAccountLedgerMapping } from "./bank-statement-import-api";
+import { createBankAccount, getBankStatementBatch, importBankStatementCsv, listBankAccounts, reviewReconciliationMatch, setBankAccountLedgerMapping, verifyBankAccount } from "./bank-statement-import-api";
 import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
@@ -763,6 +763,15 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const bankAccountsRouteMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts$/);
   if (request.method === "GET" && bankAccountsRouteMatch) {
     return listBankAccounts(request, env, bankAccountsRouteMatch[1]!);
+  }
+
+  if (request.method === "POST" && bankAccountsRouteMatch) {
+    return createBankAccount(request, env, bankAccountsRouteMatch[1]!, traceId);
+  }
+
+  const bankAccountVerifyMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts\/([^/]+)\/verify$/);
+  if (request.method === "POST" && bankAccountVerifyMatch) {
+    return verifyBankAccount(request, env, bankAccountVerifyMatch[1]!, bankAccountVerifyMatch[2]!, traceId);
   }
 
   const bankAccountMappingMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts\/([^/]+)\/ledger-mapping$/);
