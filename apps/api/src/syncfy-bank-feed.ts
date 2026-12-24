@@ -693,6 +693,17 @@ export async function revokeSyncfyCredential(
       throw new HttpError(403,"PERMISSION_DENIED","The treasury.account.manage permission is required.");
     }
     assertEntityAccess(context,perms,legalEntityId);
+    const credentialRows = await tx.unsafe(
+      "SELECT id FROM treasury.bank_feed_provider_credentials " +
+      "WHERE organization_id=$1::uuid AND provider_credential_ref=$2 AND provider_user_id=(" +
+      "SELECT id FROM treasury.bank_feed_provider_users WHERE organization_id=$1::uuid AND legal_entity_id=$3::uuid " +
+      "AND provider_code='syncfy' AND provider_user_ref=$4) FOR UPDATE",
+      [organizationId,credentialId,legalEntityId,user.providerUserRef]
+    );
+    if (!credentialRows.length) {
+      throw new HttpError(404,"SYNCFY_CREDENTIAL_NOT_FOUND","The Syncfy credential is not linked to this legal entity.");
+    }
+    const localCredentialId=String(credentialRows[0].id);
     const revoked = await tx.unsafe(
       "SELECT treasury.revoke_syncfy_credential($1,$2) AS result",
       [user.providerUserRef,credentialId]
@@ -701,22 +712,13 @@ export async function revokeSyncfyCredential(
     await tx.unsafe(
       "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata) " +
       "VALUES ($1::uuid,'user',$2,'treasury.syncfy_credential.revoked','bank_feed_provider_credential',$3::uuid,$4::uuid,$5::jsonb)",
-      [organizationId,String(context.user_id),String(
-        (await tx.unsafe(
-          "SELECT id FROM treasury.bank_feed_provider_credentials WHERE organization_id=$1::uuid AND provider_credential_ref=$2",
-          [organizationId,credentialId]
-        ))[0]?.id ?? crypto.randomUUID()
-      ),traceId,JSON.stringify({providerCode:"syncfy",legalEntityId,credentialId,details})]
+      [organizationId,String(context.user_id),localCredentialId,traceId,
+        JSON.stringify({providerCode:"syncfy",legalEntityId,credentialId,details})]
     );
     await tx.unsafe(
       "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) " +
       "VALUES ($1::uuid,'bank_feed_provider_credential',$2::uuid,'treasury.syncfy_credential.revoked',$3::jsonb,now(),0)",
-      [organizationId,String(
-        (await tx.unsafe(
-          "SELECT id FROM treasury.bank_feed_provider_credentials WHERE organization_id=$1::uuid AND provider_credential_ref=$2",
-          [organizationId,credentialId]
-        ))[0]?.id ?? crypto.randomUUID()
-      ),JSON.stringify({providerCode:"syncfy",legalEntityId,credentialId})]
+      [organizationId,localCredentialId,JSON.stringify({providerCode:"syncfy",legalEntityId,credentialId})]
     );
     return details;
   });
