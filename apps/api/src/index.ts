@@ -777,7 +777,6 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   if (request.method === "POST" && bankFeedRevokeMatch) {
     return revokeBankFeedConnection(request, env, bankFeedRevokeMatch[1]!, bankFeedRevokeMatch[2]!, traceId);
   }
-  }
 
   const bankAccountsRouteMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts$/);
   if (request.method === "GET" && bankAccountsRouteMatch) {
