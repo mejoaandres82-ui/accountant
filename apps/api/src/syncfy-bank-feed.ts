@@ -632,6 +632,12 @@ export async function mapSyncfyProviderAccount(
       [organizationId, String(providerAccount.provider_credential_id), providerAccountId, bankAccountId, providerCurrency]
     );
     const connection = connectionRows[0];
+    const initialSyncEventId = "initial-map:" + String(connection.id);
+    const initialSyncHash = await sha256("syncfy-initial-sync|" + String(connection.id) + "|" + credentialId + "|" + providerAccountId);
+    await tx.unsafe(
+      "SELECT treasury.enqueue_syncfy_webhook($1,$2,$3,'refresh',false,$4)",
+      [String(providerUser.provider_user_ref), credentialId, initialSyncEventId, initialSyncHash]
+    );
     await tx.unsafe(
       "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata) " +
       "VALUES ($1::uuid,'user',$2,'treasury.syncfy_account.mapped','bank_feed_connection',$3::uuid,$4::uuid,$5::jsonb)",
@@ -690,7 +696,7 @@ function syncfyEndpointList(value: unknown, resource: "credentials" | "accounts"
     const path = parsed.pathname;
     if (parsed.protocol !== "https:" || !allowedHosts.has(parsed.hostname) ||
         parsed.username || parsed.password || parsed.hash ||
-        path.includes("..") || !path.endsWith("/") && path.split("/").includes("") ||
+        path.includes("..") || path.includes("//") ||
         !path.toLowerCase().includes("/" + resource + "/")) {
       throw new HttpError(400, "SYNCFY_WEBHOOK_ENDPOINTS_INVALID", "The Syncfy notification contains an untrusted endpoint reference.");
     }
