@@ -29,7 +29,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_bank_statement_import_source
 ALTER TABLE treasury.bank_transactions
   ADD CONSTRAINT fk_bank_transactions_source_batch
   FOREIGN KEY (organization_id,source_batch_id)
-  REFERENCES treasury.bank_statement_batches(organization_id,id);
+  REFERENCES treasury.bank_statement_batches(organization_id,id) NOT VALID;
 
 CREATE TABLE IF NOT EXISTS treasury.bank_account_ledger_mappings (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
