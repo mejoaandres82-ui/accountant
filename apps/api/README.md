@@ -28,6 +28,7 @@ This is the first executable API slice on top of the v4 database model. It imple
 - POST /api/v1/orgs/:orgId/treasury/syncfy/credentials/:credentialId/discover — verifies provider-user ownership and discovers masked account metadata.
 - GET /api/v1/orgs/:orgId/treasury/syncfy/accounts?legalEntityId=... — lists Syncfy accounts and local mapping state without raw bank account numbers.
 - POST /api/v1/orgs/:orgId/treasury/syncfy/accounts/map — binds a Syncfy provider account to an independently verified local bank account.
+- POST /api/v1/orgs/:orgId/treasury/syncfy/credentials/:credentialId/revoke — revokes the authorization with Syncfy, terminates pending sync work and preserves the accounting history.
 - POST /api/v1/integrations/syncfy/webhook/:secretPath — provider-native Syncfy webhook callback, protected by a high-entropy HTTPS callback path secret and provider-user-to-tenant checks.
 
 
