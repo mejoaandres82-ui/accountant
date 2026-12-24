@@ -1,6 +1,6 @@
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
-import { decimalToMinorUnits, parseBankStatementCsv } from "./bank-statement-csv";
+import { decimalToMinorUnits, parseBankStatementCsv, validateStatementBalances } from "./bank-statement-csv";
 import { HttpError } from "./errors";
 import { reconcileBankLedger, type ReconciliationRow } from "./bank-reconciliation";
 import type { Env } from "./types";
@@ -295,10 +295,11 @@ export async function importBankStatementCsv(
     }
     const currency = String(bankAccount.currency_code).trim();
     const parsed = parseBankStatementCsv(csvContent, currency);
-    const opening = decimalToMinorUnits(String(body.openingBalance ?? ""), currency);
-    const closing = decimalToMinorUnits(String(body.closingBalance ?? ""), currency);
-    const openingBalance = amountToDecimal(opening.minor, currency);
-    const closingBalance = amountToDecimal(closing.minor, currency);
+    const balances = validateStatementBalances(
+      parsed, String(body.openingBalance ?? ""), String(body.closingBalance ?? "")
+    );
+    const openingBalance = balances.openingBalance;
+    const closingBalance = balances.closingBalance;
 
     const mappingRows = await tx.unsafe(
       "SELECT id,ledger_account_id,reference_mode FROM treasury.bank_account_ledger_mappings " +
@@ -489,6 +490,12 @@ export async function importBankStatementCsv(
       fileName,
       periodStart: parsed.periodStart,
       periodEnd: parsed.periodEnd,
+      balanceCheck: {
+        verified: true,
+        openingBalance: balances.openingBalance,
+        movementTotal: balances.movementTotal,
+        closingBalance: balances.closingBalance
+      },
       reconciliation: {
         counts: reconciliation.counts,
         requiresReview: reconciliation.requiresReview || ledgerPrecisionIssues > 0,
