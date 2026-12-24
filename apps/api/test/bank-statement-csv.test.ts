@@ -5,7 +5,7 @@ describe("bank statement CSV parsing", () => {
   it("parses Mexican debit and credit columns with signed centavos", () => {
     const csv = [
       "Fecha,Concepto,Referencia,Cargo,Abono,Moneda",
-      "2026-12-03,Compra de insumos,OP-100,1,234.50,,MXN",
+      "2026-12-03,Compra de insumos,OP-100,\"1,234.50\",,MXN",
       "04/12/2026,Depósito cliente,OP-101,,500.00,MXN"
     ].join("\n");
     const result = parseBankStatementCsv(csv, "MXN");
