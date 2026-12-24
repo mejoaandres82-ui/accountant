@@ -47,7 +47,7 @@ async function permissionsFor(tx: any): Promise<PermissionSet> {
     "platform.has_permission('legal_entity.read_own') AS \"canReadOwn\"," +
     "platform.has_permission('journal.propose') AS \"canPropose\"," +
     "platform.has_permission('decision.review') AS \"canReview\"," +
-    "platform.has_permission('decision.approve') AS \"canApprove\"
+    "platform.has_permission('decision.approve') AS \"canApprove\""
   );
   return (rows[0] ?? {}) as PermissionSet;
 }
