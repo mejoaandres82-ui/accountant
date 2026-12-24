@@ -1,3 +1,4 @@
+import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
 import { errorResponse, HttpError } from "./errors";
@@ -750,6 +751,11 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const taskReviewMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/client-tasks\/([^/]+)$/);
   if (request.method === "PATCH" && taskReviewMatch) {
     return reviewClientTask(request, env, taskReviewMatch[1]!, taskReviewMatch[2]!, traceId);
+  }
+
+  const reconciliationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/bank-reconciliation\/preview$/);
+  if (request.method === "POST" && reconciliationMatch) {
+    return previewBankReconciliation(request, env, reconciliationMatch[1]!);
   }
 
   const entityMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/legal-entities$/);
