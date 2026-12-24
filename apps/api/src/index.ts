@@ -1,6 +1,7 @@
 import { createAccountingProposal, listAccountingProposals, reviewAccountingProposal, resubmitAccountingProposal } from "./accounting-proposal-api";
 import { createBankAccount, getBankStatementBatch, importBankStatementCsv, listBankAccounts, reviewReconciliationMatch, setBankAccountLedgerMapping, verifyBankAccount } from "./bank-statement-import-api";
 import { ingestBankFeedWebhook, listBankFeedConnections, registerBankFeedConnection, revokeBankFeedConnection } from "./bank-feed-ingestion";
+import { createSyncfySession, discoverSyncfyCredential, listSyncfyProviderAccounts, mapSyncfyProviderAccount, processPendingSyncfyWebhooks, receiveSyncfyWebhook } from "./syncfy-bank-feed";
 import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
@@ -761,6 +762,31 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return previewBankReconciliation(request, env, reconciliationMatch[1]!);
   }
 
+  const syncfyWebhookMatch = url.pathname.match(new RegExp("^/api/v1/integrations/syncfy/webhook/([^/]+)$"));
+  if (request.method === "POST" && syncfyWebhookMatch) {
+    return receiveSyncfyWebhook(request, env, syncfyWebhookMatch[1]!);
+  }
+
+  const syncfySessionMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/syncfy/session$"));
+  if (request.method === "POST" && syncfySessionMatch) {
+    return createSyncfySession(request, env, syncfySessionMatch[1]!);
+  }
+
+  const syncfyDiscoverMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/syncfy/credentials/([^/]+)/discover$"));
+  if (request.method === "POST" && syncfyDiscoverMatch) {
+    return discoverSyncfyCredential(request, env, syncfyDiscoverMatch[1]!, syncfyDiscoverMatch[2]!);
+  }
+
+  const syncfyAccountsMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/syncfy/accounts$"));
+  if (request.method === "GET" && syncfyAccountsMatch) {
+    return listSyncfyProviderAccounts(request, env, syncfyAccountsMatch[1]!);
+  }
+
+  const syncfyMapMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/syncfy/accounts/map$"));
+  if (request.method === "POST" && syncfyMapMatch) {
+    return mapSyncfyProviderAccount(request, env, syncfyMapMatch[1]!, traceId);
+  }
+
   const bankFeedWebhookMatch = url.pathname.match(new RegExp("^/api/v1/integrations/bank-feeds/([^/]+)/events$"));
   if (request.method === "POST" && bankFeedWebhookMatch) {
     return ingestBankFeedWebhook(request, env, bankFeedWebhookMatch[1]!);
@@ -866,6 +892,6 @@ export default {
     env: Env,
     context: ScheduledExecutionContext
   ): Promise<void> {
-    context.waitUntil(dispatchScheduledNotifications(env));
+    context.waitUntil(Promise.allSettled([dispatchScheduledNotifications(env), processPendingSyncfyWebhooks(env, 10)]));
   }
 };
