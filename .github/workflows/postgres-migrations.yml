@@ -85,3 +85,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/bank-account-lifecycle.sql
+
+      - name: Verify automatic bank feed ingestion, consent, webhook isolation and no-posting boundary
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/automatic-bank-feed-ingestion.sql
