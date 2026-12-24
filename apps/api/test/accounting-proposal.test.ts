@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleProposal } from "../src/accounting-proposal";
+import { assembleProposal, reviewProposal } from "../src/accounting-proposal";
 import { decideReview } from "../src/proposal-review";
 const base = {
   id: "p1", legalEntityId: "entity1", period: "2026-12",
@@ -27,4 +27,10 @@ describe("accounting proposal assembly", () => {
       .toEqual(["NO_CLASSIFICATIONS", "NO_RECONCILIATION"]);
     expect(() => assembleProposal({ ...base, period: "2026-13" })).toThrow();
   });
+});
+
+it("prevents approval while blockers remain", () => {
+  const p = assembleProposal({ ...base, rules: [] });
+  expect(() => reviewProposal(p, 1, "accountant", "approve")).toThrow();
+  expect(reviewProposal(p, 1, "accountant", "request_correction", "Falta clasificar").review.state).toBe("correction_requested");
 });
