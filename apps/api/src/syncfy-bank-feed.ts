@@ -168,13 +168,17 @@ async function ensureSyncfyUser(
   organizationId: string,
   legalEntityId: string,
   legalName: string,
-  createdBy: string
+  createdBy: string,
+  authSubject: string
 ): Promise<string> {
-  const existing = await getDb(env).unsafe(
-    "SELECT provider_user_ref FROM treasury.bank_feed_provider_users " +
-    "WHERE organization_id=$1::uuid AND legal_entity_id=$2::uuid AND provider_code='syncfy' AND connection_status='active'",
-    [organizationId, legalEntityId]
-  );
+  const existing = await getDb(env).begin(async (tx: any) => {
+    await establishOrganizationContext(tx, organizationId, authSubject);
+    return tx.unsafe(
+      "SELECT provider_user_ref FROM treasury.bank_feed_provider_users " +
+      "WHERE organization_id=$1::uuid AND legal_entity_id=$2::uuid AND provider_code='syncfy' AND connection_status='active'",
+      [organizationId, legalEntityId]
+    );
+  });
   if (existing.length) return String(existing[0].provider_user_ref);
 
   const externalReference = "nodaltra:" + organizationId + ":" + legalEntityId;
@@ -205,32 +209,27 @@ async function ensureSyncfyUser(
     throw new HttpError(502, "SYNCFY_USER_CREATE_FAILED", "Syncfy did not return a provider user identifier.");
   }
 
-  try {
-    await getDb(env).unsafe(
+  const saved = await getDb(env).begin(async (tx: any) => {
+    const context = await establishOrganizationContext(tx, organizationId, authSubject);
+    if (String(context.user_id) !== createdBy) {
+      throw new HttpError(403, "SYNCFY_USER_CREATOR_MISMATCH", "The Syncfy user could not be linked to the active member.");
+    }
+    await tx.unsafe(
       "INSERT INTO treasury.bank_feed_provider_users " +
       "(organization_id,legal_entity_id,provider_code,provider_user_ref,external_reference,created_by) " +
       "VALUES ($1::uuid,$2::uuid,'syncfy',$3,$4,$5::uuid) " +
       "ON CONFLICT (provider_code,organization_id,legal_entity_id) DO NOTHING",
       [organizationId, legalEntityId, providerUserRef, externalReference, createdBy]
     );
-  } catch {
-    const retry = await getDb(env).unsafe(
+    return tx.unsafe(
       "SELECT provider_user_ref FROM treasury.bank_feed_provider_users " +
-      "WHERE organization_id=$1::uuid AND legal_entity_id=$2::uuid AND provider_code='syncfy' AND connection_status='active'",
+      "WHERE organization_id=$1::uuid AND legal_entity_id=$2::uuid AND provider_code='syncfy'",
       [organizationId, legalEntityId]
     );
-    if (!retry.length) throw new HttpError(503, "SYNCFY_USER_PERSIST_FAILED", "The Syncfy connection could not be initialized.");
-    return String(retry[0].provider_user_ref);
-  }
-  const saved = await getDb(env).unsafe(
-    "SELECT provider_user_ref FROM treasury.bank_feed_provider_users " +
-    "WHERE organization_id=$1::uuid AND legal_entity_id=$2::uuid AND provider_code='syncfy'",
-    [organizationId, legalEntityId]
-  );
+  });
   if (!saved.length) throw new HttpError(503, "SYNCFY_USER_PERSIST_FAILED", "The Syncfy connection could not be initialized.");
   return String(saved[0].provider_user_ref);
 }
-
 async function ensureSyncfyWebhook(env: Env): Promise<void> {
   const key: SyncfyAuth = { kind: "api_key", value: apiKey(env) };
   const target = webhookConfiguration(env).url;
@@ -323,7 +322,7 @@ export async function createSyncfySession(
   });
 
   const providerUserRef = await ensureSyncfyUser(
-    env, organizationId, legalEntityId, context.legalName, context.userId
+    env, organizationId, legalEntityId, context.legalName, context.userId, auth.subject
   );
   await ensureSyncfyWebhook(env);
   const sessionToken = await createSyncfySessionToken(env, providerUserRef);
@@ -382,7 +381,7 @@ function syncfyEpochToIso(value: unknown): string | null {
 
 async function getSyncfyUserForRequest(
   request: Request, env: Env, organizationId: string, legalEntityId: string, manage = true
-): Promise<{ context: RequestContext; providerUserRef: string }> {
+): Promise<{ context: RequestContext; providerUserRef: string; subject: string }> {
   const auth = await authenticate(request, env);
   const result = await getDb(env).begin(async (tx: any) => {
     const context = await establishOrganizationContext(tx, organizationId, auth.subject);
@@ -402,7 +401,7 @@ async function getSyncfyUserForRequest(
     if (!rows.length) throw new HttpError(404, "SYNCFY_USER_NOT_FOUND", "Primero inicia la conexión bancaria de esta entidad.");
     return { context, providerUserRef: String(rows[0].provider_user_ref) };
   });
-  return result;
+  return { ...result, subject: auth.subject };
 }
 
 async function loadCredentialAndAccounts(
@@ -521,7 +520,7 @@ export async function listSyncfyProviderAccounts(
   const legalEntityId = assertUuid(url.searchParams.get("legalEntityId") ?? "");
   const user = await getSyncfyUserForRequest(request, env, organizationId, legalEntityId, false);
   const rows = await getDb(env).begin(async (tx: any) => {
-    await establishOrganizationContext(tx, organizationId, (await authenticate(request, env)).subject);
+    await establishOrganizationContext(tx, organizationId, user.subject);
     return tx.unsafe(
       "SELECT a.provider_credential_id,c.provider_credential_ref,a.provider_account_ref,a.bank_name,a.account_name," +
       "a.account_reference_masked,a.currency_code,a.available_balance::text,a.mapping_status,a.mapped_bank_account_id," +
