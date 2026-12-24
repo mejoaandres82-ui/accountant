@@ -70,3 +70,28 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/nodaltra-agro-integration.sql
+
+      - name: Verify persisted accounting proposals, review history and no-posting boundary
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/accounting-proposals.sql
+
+      - name: Verify bank statement CSV import, account mapping and no-ledger-write boundary
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/bank-statement-csv-import.sql
+
+      - name: Verify masked bank registration and separate human verification privileges
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/bank-account-lifecycle.sql
+
+      - name: Verify automatic bank feed ingestion, consent, webhook isolation and no-posting boundary
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/automatic-bank-feed-ingestion.sql
+
+      - name: Verify Syncfy native connector, provider-user isolation and scheduled event queue
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/syncfy-bank-feed.sql
