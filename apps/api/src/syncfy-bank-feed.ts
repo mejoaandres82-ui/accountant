@@ -677,6 +677,55 @@ function isExecuting(value: unknown): boolean {
   return value === true || value === 1 || value === "1" || value === "true";
 }
 
+export interface ParsedSyncfyWebhookNotification {
+  providerUserRef: string;
+  eventType: "credential_create" | "credential_update" | "refresh";
+  credentialRef: string | null;
+  credentialEndpoints: string[];
+  accountEndpoints: string[];
+  transactionEndpoints: string[];
+  executing: boolean;
+  eventReference: string | null;
+}
+
+export function parseSyncfyWebhookNotification(value: unknown): ParsedSyncfyWebhookNotification {
+  const body = record(value);
+  const providerUserRef = stringValue(body.id_user, "id_user");
+  const eventType = webhookEventType(body);
+  if (!(SYNCFY_WEBHOOK_EVENTS as readonly string[]).includes(eventType)) {
+    throw new HttpError(400, "SYNCFY_WEBHOOK_EVENT_UNSUPPORTED", "The Syncfy notification event is not supported.");
+  }
+  const endpoints = record(body.endpoints);
+  const credentialEndpoints = syncfyEndpointList(endpoints.credential, "credentials");
+  if (!credentialEndpoints.length) {
+    throw new HttpError(400, "SYNCFY_CREDENTIAL_ENDPOINT_REQUIRED", "The Syncfy notification is missing its credential endpoint.");
+  }
+  const accountEndpoints = endpoints.accounts == null
+    ? []
+    : syncfyEndpointList(endpoints.accounts, "accounts");
+  const transactionEndpoints = endpoints.transactions == null
+    ? []
+    : syncfyEndpointList(endpoints.transactions, "transactions");
+  if (eventType === "refresh" && (!accountEndpoints.length || !transactionEndpoints.length)) {
+    throw new HttpError(400, "SYNCFY_REFRESH_ENDPOINTS_REQUIRED", "The Syncfy refresh notification is missing account or transaction endpoints.");
+  }
+  const credentialRef = body.id_credential == null || body.id_credential === ""
+    ? null
+    : stringValue(body.id_credential, "id_credential");
+  const jobId = body.id_job_uuid ?? body.id_job ?? body.rid;
+  const eventReference = typeof jobId === "string" && jobId.trim() ? jobId.trim() : null;
+  return {
+    providerUserRef,
+    eventType: eventType as ParsedSyncfyWebhookNotification["eventType"],
+    credentialRef,
+    credentialEndpoints,
+    accountEndpoints,
+    transactionEndpoints,
+    executing: isExecuting(body.is_executing),
+    eventReference
+  };
+}
+
 function syncfyEndpointList(value: unknown, resource: "credentials" | "accounts" | "transactions"): string[] {
   if (!Array.isArray(value) || value.length > 100) {
     throw new HttpError(400, "SYNCFY_WEBHOOK_ENDPOINTS_INVALID", "The Syncfy notification endpoint list is invalid.");
@@ -720,44 +769,21 @@ export async function receiveSyncfyWebhook(
   try { body = record(JSON.parse(raw)); }
   catch { throw new HttpError(400, "SYNCFY_WEBHOOK_INVALID_JSON", "The Syncfy notification is not valid JSON."); }
 
-  const providerUserRef = stringValue(body.id_user, "id_user");
-  const eventType = webhookEventType(body);
-  if (!(SYNCFY_WEBHOOK_EVENTS as readonly string[]).includes(eventType)) {
-    throw new HttpError(400, "SYNCFY_WEBHOOK_EVENT_UNSUPPORTED", "The Syncfy notification event is not supported.");
-  }
-  const endpoints = record(body.endpoints);
-  const credentialEndpoints = syncfyEndpointList(endpoints.credential, "credentials");
-  if (!credentialEndpoints.length) {
-    throw new HttpError(400, "SYNCFY_CREDENTIAL_ENDPOINT_REQUIRED", "The Syncfy notification is missing its credential endpoint.");
-  }
-  if (eventType === "refresh") {
-    const accountEndpoints = syncfyEndpointList(endpoints.accounts, "accounts");
-    const transactionEndpoints = syncfyEndpointList(endpoints.transactions, "transactions");
-    if (!accountEndpoints.length || !transactionEndpoints.length) {
-      throw new HttpError(400, "SYNCFY_REFRESH_ENDPOINTS_REQUIRED", "The Syncfy refresh notification is missing account or transaction endpoints.");
-    }
-  }
-
-  const executing = isExecuting(body.is_executing);
-  if (executing) {
+  const notification = parseSyncfyWebhookNotification(body);
+  if (notification.executing) {
     return Response.json({ handshake: "NODALTRA-ACK", accepted: true, queued: false, reason: "provider_sync_still_running" }, {
       status: 200,
       headers: { "Cache-Control": "no-store" }
     });
   }
 
-  const credentialRef = body.id_credential == null || body.id_credential === ""
-    ? null
-    : stringValue(body.id_credential, "id_credential");
   const payloadHash = await sha256(raw);
-  const jobId = body.id_job_uuid ?? body.id_job ?? body.rid;
-  const providerEventId = typeof jobId === "string" && jobId.trim()
-    ? eventType + ":" + jobId.trim()
-    : eventType + ":" + (await sha256(providerUserRef + "|" + payloadHash)).slice(0, 48);
+  const providerEventId = notification.eventType + ":" +
+    (notification.eventReference ?? (await sha256(notification.providerUserRef + "|" + payloadHash)).slice(0, 48));
 
   const result = await getDb(env).unsafe(
     "SELECT treasury.enqueue_syncfy_webhook($1,$2,$3,$4,false,$5) AS result",
-    [providerUserRef, credentialRef, providerEventId.slice(0, 180), eventType, payloadHash]
+    [notification.providerUserRef, notification.credentialRef, providerEventId.slice(0, 180), notification.eventType, payloadHash]
   );
   return Response.json({
     handshake: "NODALTRA-ACK",
