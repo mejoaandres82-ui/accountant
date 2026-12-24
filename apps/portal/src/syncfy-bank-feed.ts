@@ -215,14 +215,42 @@ export function createSyncfyBankFeedPanel(
       ].filter(Boolean).join(" · ");
       card.append(title, metadata);
 
-      if (account.mapping_status === "mapped" && account.mapped_bank_account_id) {
+      if (account.credential_status === "disabled") {
+        const disabled = create("p", undefined, "Credencial revocada en Syncfy. La sincronización automática está detenida; los movimientos ya importados se conservaron.");
+        disabled.style.cssText = "margin:0;color:#92400e;font-size:13px";
+        const reconnect = create("button", "button button--secondary", "Conectar de nuevo");
+        reconnect.style.marginTop = "8px";
+        reconnect.onclick = () => { void startWidget(); };
+        card.append(disabled,reconnect);
+      } else if (account.mapping_status === "mapped" && account.mapped_bank_account_id) {
         const localAccount = local.find(item => item.id === account.mapped_bank_account_id);
         const mapped = create("p", undefined,
           "Vinculada a " + (localAccount
             ? localAccount.bank_name + " · " + localAccount.account_reference_masked
             : "la cuenta bancaria local") + ". Sincronización automática habilitada.");
         mapped.style.cssText = "margin:0;color:#166534;font-size:13px";
-        card.append(mapped);
+        const disconnect = create("button", "button button--secondary", "Desconectar Syncfy");
+        disconnect.style.marginTop = "8px";
+        disconnect.onclick = async () => {
+          if (!window.confirm("¿Revocar la autorización de Syncfy para esta institución? Se detendrá la sincronización; los movimientos históricos y asientos se conservarán.")) return;
+          disconnect.disabled = true;
+          status.textContent = "Revocando autorización en Syncfy...";
+          try {
+            await request(
+              base,token,
+              "/treasury/syncfy/credentials/"+encodeURIComponent(account.provider_credential_ref)+"/revoke",
+              "POST",
+              {legalEntityId}
+            );
+            status.textContent = "Autorización revocada en Syncfy y sincronización detenida.";
+            await refreshConnections();
+          } catch (error) {
+            status.textContent = error instanceof Error ? error.message : "No fue posible revocar la autorización.";
+          } finally {
+            disconnect.disabled = false;
+          }
+        };
+        card.append(mapped,disconnect);
       } else if (account.mapping_status !== "disabled") {
         const localSelect = create("select");
         localSelect.style.cssText = "display:block;width:100%;padding:9px;margin:6px 0";
