@@ -253,7 +253,7 @@ export async function listAccountingProposals(request: Request, env: Env, orgId:
       throw new HttpError(403, "PERMISSION_DENIED", "Proposal access is required.");
     }
     if (legalEntityId) assertEntityAccess(context, access, legalEntityId);
-    return tx.unsafe(
+    const proposals = await tx.unsafe(
       "SELECT p.id,p.legal_entity_id,p.period_code,p.state,p.revision,p.created_at,p.updated_at," +
       "p.proposal_payload->'proposal'->'blockingIssues' AS blocking_issues," +
       "p.proposal_payload->'proposal'->'reconciliation'->'counts' AS reconciliation_counts," +
@@ -263,8 +263,16 @@ export async function listAccountingProposals(request: Request, env: Env, orgId:
       "ORDER BY p.updated_at DESC,p.id DESC LIMIT $3",
       [organizationId, legalEntityId, limit]
     );
+    return {
+      proposals,
+      permissions: {
+        canPropose: access.can_propose === true,
+        canReview: access.can_review === true,
+        canApprove: access.can_approve === true
+      }
+    };
   });
-  return Response.json({ organizationId, proposals: result }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ organizationId, ...result }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function reviewAccountingProposal(
