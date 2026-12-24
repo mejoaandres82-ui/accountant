@@ -384,3 +384,44 @@ export async function ingestBankFeedWebhook(
     headers: { "Cache-Control": "no-store" }
   });
 }
+
+export async function revokeBankFeedConnection(
+  request: Request, env: Env, orgId: string, connectionIdRaw: string, traceId: string
+): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const connectionId = assertUuid(connectionIdRaw);
+  const result = await getDb(env).begin(async (tx: any) => {
+    const context = await organizationContext(tx, organizationId, auth.subject);
+    const perms = await permissions(tx);
+    if (perms.canManageAccounts !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "The treasury.account.manage permission is required.");
+    }
+    const rows = await tx.unsafe(
+      "UPDATE treasury.bank_data_connections SET connection_status='revoked',revoked_at=COALESCE(revoked_at,now()),updated_at=now() " +
+      "WHERE organization_id=$1::uuid AND id=$2::uuid AND connection_status IN ('awaiting_first_sync','active','reauthorization_required','paused') " +
+      "RETURNING id,legal_entity_id,bank_account_id,provider_code,connection_status,revoked_at",
+      [organizationId, connectionId]
+    );
+    const connection = rows[0];
+    if (!connection) throw new HttpError(404, "BANK_FEED_CONNECTION_NOT_FOUND", "An active bank feed connection was not found.");
+    assertEntityScope(context, perms, String(connection.legal_entity_id));
+    await tx.unsafe(
+      "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata) " +
+      "VALUES ($1::uuid,'user',$2,'treasury.bank_feed_connection.revoked','bank_feed_connection',$3::uuid,$4::uuid,$5::jsonb)",
+      [organizationId, String(context.user_id), connectionId, traceId,
+        JSON.stringify({ providerCode: connection.provider_code, bankAccountId: connection.bank_account_id })]
+    );
+    await tx.unsafe(
+      "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) " +
+      "VALUES ($1::uuid,'bank_feed_connection',$2::uuid,'treasury.bank_feed_connection.revoked',$3::jsonb,now(),0)",
+      [organizationId, connectionId, JSON.stringify({ connectionId, providerCode: connection.provider_code })]
+    );
+    return connection;
+  });
+  return Response.json({
+    organizationId,
+    connection: result,
+    providerRevocation: "A provider-specific revocation adapter must also disable provider access; local ingestion is blocked immediately."
+  }, { headers: { "Cache-Control": "no-store" } });
+}
