@@ -537,7 +537,7 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, treasury, platform
 SET row_security = off
-AS $
+AS $$
 DECLARE
   v_org_id uuid := platform.current_organization_id();
   v_credential_count integer := 0;
@@ -588,7 +588,7 @@ BEGIN
     'cancelledQueuedEvents',v_cancelled_events
   );
 END;
-$;
+$$;
 
 CREATE OR REPLACE FUNCTION treasury.mark_syncfy_account_synced(
   p_provider_user_ref text,
