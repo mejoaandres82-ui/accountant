@@ -746,7 +746,7 @@ function syncfyEndpointList(value: unknown, resource: "credentials" | "accounts"
     if (parsed.protocol !== "https:" || !allowedHosts.has(parsed.hostname) ||
         parsed.username || parsed.password || parsed.hash ||
         path.includes("..") || path.includes("//") ||
-        !path.toLowerCase().includes("/" + resource + "/")) {
+        !(path.toLowerCase().includes("/" + resource + "/") || path.toLowerCase().endsWith("/" + resource))) {
       throw new HttpError(400, "SYNCFY_WEBHOOK_ENDPOINTS_INVALID", "The Syncfy notification contains an untrusted endpoint reference.");
     }
     result.push(path + parsed.search);
