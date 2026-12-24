@@ -155,9 +155,12 @@ export function decimalToMinorUnits(value: string, currency: string): { decimal:
   }
   if (!/^\d+(?:\.\d+)?$/.test(normalized)) throw new HttpError(400, "CSV_AMOUNT_INVALID", "A movement contains an invalid amount.");
   const [wholeRaw, fractionalRaw = ""] = normalized.split(".");
-  if (fractionalRaw.length > digits) throw new HttpError(400, "CSV_AMOUNT_PRECISION", "An amount has more decimal places than " + currency + " supports.");
+  if (fractionalRaw.length > digits && !/^0*$/.test(fractionalRaw.slice(digits))) {
+    throw new HttpError(400, "CSV_AMOUNT_PRECISION", "An amount has more decimal places than " + currency + " supports.");
+  }
+  const scaledFraction = fractionalRaw.slice(0, digits);
   const whole = BigInt(wholeRaw!);
-  const fraction = BigInt((fractionalRaw + "0".repeat(digits)).slice(0, digits) || "0");
+  const fraction = BigInt((scaledFraction + "0".repeat(digits)).slice(0, digits) || "0");
   const factor = 10n ** BigInt(digits);
   let minor = whole * factor + fraction;
   if (negative) minor = -minor;
