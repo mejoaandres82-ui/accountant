@@ -216,6 +216,8 @@ export function openReconciliationPreview(token: string, organizationId: string,
       saveMapping.disabled = true;
       return;
     }
+    if (account.ledger_account_id) ledgerSelect.value = account.ledger_account_id;
+    if (account.reference_mode) referenceMode.value = account.reference_mode;
     const ready = account.verification_status === "verified" && Boolean(account.mapping_id);
     mappingStatus.textContent = account.verification_status !== "verified"
       ? "Esta cuenta todavía no está verificada; no se permite importar movimientos."
@@ -225,8 +227,6 @@ export function openReconciliationPreview(token: string, organizationId: string,
         : "Falta vincular esta cuenta bancaria a una cuenta del mayor.";
     importButton.disabled = !ready;
     saveMapping.disabled = account.verification_status !== "verified" || !canConfigureMapping || !ledgerSelect.value;
-    if (account.ledger_account_id) ledgerSelect.value = account.ledger_account_id;
-    if (account.reference_mode) referenceMode.value = account.reference_mode;
   }
 
   async function refreshAccounts(preferredId?: string): Promise<void> {
