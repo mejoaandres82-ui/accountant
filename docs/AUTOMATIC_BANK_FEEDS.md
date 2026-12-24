@@ -50,6 +50,12 @@ List connection status with:
 
 **GET /api/v1/orgs/{orgId}/treasury/bank-feed-connections?legalEntityId={legalEntityId}**
 
+A customer can immediately block local ingestion with:
+
+**POST /api/v1/orgs/{orgId}/treasury/bank-feed-connections/{connectionId}/revoke**
+
+This records an audit event and blocks all subsequent webhooks for that connection. The selected provider adapter must also call the provider's own revocation API; until that adapter is installed, local revocation does not by itself terminate the provider-side authorization.
+
 ### 2. Deliver normalized movements
 
 Provider webhook or the provider-specific bridge sends:
