@@ -321,6 +321,10 @@ export async function createSyncfySession(
     return { userId: String(requestContext.user_id), legalName: String(rows[0].legal_name) };
   });
 
+  const mode = env.BANK_FEED_SYNCFY_MODE?.trim().toLowerCase();
+  if (mode !== "sandbox" && mode !== "production") {
+    throw new HttpError(503, "SYNCFY_MODE_NOT_CONFIGURED", "Configura explícitamente Syncfy en modo sandbox o producción.");
+  }
   const providerUserRef = await ensureSyncfyUser(
     env, organizationId, legalEntityId, context.legalName, context.userId, auth.subject
   );
@@ -331,7 +335,7 @@ export async function createSyncfySession(
     legalEntityId,
     providerUserRef,
     sessionToken,
-    mode: env.BANK_FEED_SYNCFY_MODE === "production" ? "production" : "sandbox",
+    mode,
     widget: {
       scriptUrl: SYNCFY_WIDGET_JS,
       styleUrl: SYNCFY_WIDGET_CSS,
