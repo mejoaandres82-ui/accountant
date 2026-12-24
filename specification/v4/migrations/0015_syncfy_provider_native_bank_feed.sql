@@ -239,7 +239,6 @@ BEGIN
      WHERE e.status IN ('pending','failed')
        AND e.next_attempt_at<=now()
        AND e.attempt_count<8
-       AND e.provider_credential_ref IS NOT NULL
        AND e.is_executing=false
      ORDER BY e.received_at,e.id
      FOR UPDATE SKIP LOCKED
