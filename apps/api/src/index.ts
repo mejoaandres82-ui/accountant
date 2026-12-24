@@ -1,4 +1,5 @@
 import { createAccountingProposal, listAccountingProposals, reviewAccountingProposal, resubmitAccountingProposal } from "./accounting-proposal-api";
+import { getBankStatementBatch, importBankStatementCsv, listBankAccounts, reviewReconciliationMatch, setBankAccountLedgerMapping } from "./bank-statement-import-api";
 import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
@@ -757,6 +758,31 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const reconciliationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/bank-reconciliation\/preview$/);
   if (request.method === "POST" && reconciliationMatch) {
     return previewBankReconciliation(request, env, reconciliationMatch[1]!);
+  }
+
+  const bankAccountsRouteMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts$/);
+  if (request.method === "GET" && bankAccountsRouteMatch) {
+    return listBankAccounts(request, env, bankAccountsRouteMatch[1]!);
+  }
+
+  const bankAccountMappingMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts\/([^/]+)\/ledger-mapping$/);
+  if (request.method === "POST" && bankAccountMappingMatch) {
+    return setBankAccountLedgerMapping(request, env, bankAccountMappingMatch[1]!, bankAccountMappingMatch[2]!, traceId);
+  }
+
+  const bankStatementImportMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-statements\/import-csv$/);
+  if (request.method === "POST" && bankStatementImportMatch) {
+    return importBankStatementCsv(request, env, bankStatementImportMatch[1]!, traceId);
+  }
+
+  const bankStatementDetailMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-statements\/([^/]+)$/);
+  if (request.method === "GET" && bankStatementDetailMatch) {
+    return getBankStatementBatch(request, env, bankStatementDetailMatch[1]!, bankStatementDetailMatch[2]!);
+  }
+
+  const reconciliationMatchReview = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/reconciliation-matches\/([^/]+)$/);
+  if (request.method === "PATCH" && reconciliationMatchReview) {
+    return reviewReconciliationMatch(request, env, reconciliationMatchReview[1]!, reconciliationMatchReview[2]!, traceId);
   }
 
   const accountingProposalsMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/accounting-proposals$/);
