@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS treasury.syncfy_webhook_inbox (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid NOT NULL,
   legal_entity_id uuid NOT NULL,
+  provider_code text NOT NULL DEFAULT 'syncfy' CHECK (provider_code='syncfy'),
   provider_user_ref text NOT NULL,
   provider_credential_ref text,
   provider_event_id text NOT NULL,
