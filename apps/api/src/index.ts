@@ -1,7 +1,7 @@
 import { createAccountingProposal, listAccountingProposals, reviewAccountingProposal, resubmitAccountingProposal } from "./accounting-proposal-api";
 import { createBankAccount, getBankStatementBatch, importBankStatementCsv, listBankAccounts, reviewReconciliationMatch, setBankAccountLedgerMapping, verifyBankAccount } from "./bank-statement-import-api";
 import { ingestBankFeedWebhook, listBankFeedConnections, registerBankFeedConnection, revokeBankFeedConnection } from "./bank-feed-ingestion";
-import { createSyncfySession, discoverSyncfyCredential, listSyncfyProviderAccounts, mapSyncfyProviderAccount, processPendingSyncfyWebhooks, receiveSyncfyWebhook } from "./syncfy-bank-feed";
+import { createSyncfySession, discoverSyncfyCredential, listSyncfyProviderAccounts, mapSyncfyProviderAccount, processPendingSyncfyWebhooks, receiveSyncfyWebhook, revokeSyncfyCredential } from "./syncfy-bank-feed";
 import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
@@ -770,6 +770,11 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const syncfySessionMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/syncfy/session$"));
   if (request.method === "POST" && syncfySessionMatch) {
     return createSyncfySession(request, env, syncfySessionMatch[1]!);
+  }
+
+  const syncfyRevokeMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/syncfy/credentials/([^/]+)/revoke$"));
+  if (request.method === "POST" && syncfyRevokeMatch) {
+    return revokeSyncfyCredential(request, env, syncfyRevokeMatch[1]!, syncfyRevokeMatch[2]!, traceId);
   }
 
   const syncfyDiscoverMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/syncfy/credentials/([^/]+)/discover$"));
