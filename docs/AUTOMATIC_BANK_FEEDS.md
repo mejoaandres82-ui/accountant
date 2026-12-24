@@ -40,6 +40,7 @@ References:
 - POST /api/v1/orgs/{orgId}/treasury/syncfy/credentials/{credentialId}/discover — verifies provider-user ownership, records safe credential metadata and discovers accounts.
 - GET /api/v1/orgs/{orgId}/treasury/syncfy/accounts?legalEntityId={legalEntityId} — lists only masked provider account metadata and local mapping state.
 - POST /api/v1/orgs/{orgId}/treasury/syncfy/accounts/map — links one provider account to one independently verified local bank account after currency and available suffix checks.
+- POST /api/v1/orgs/{orgId}/treasury/syncfy/credentials/{credentialId}/revoke — revokes the credential at Syncfy, marks local links as revoked and moves pending webhook work to a terminal state. Historical treasury movements remain unchanged.
 - POST /api/v1/integrations/syncfy/webhook/{secretPath} — receives Syncfy's native callback and queues the event after resolving id_user to its exact tenant/legal entity.
 - Cloudflare scheduled event every fifteen minutes — claims webhook inbox rows, refreshes account/credential state, pulls changed transactions and retries recoverable failures.
 
