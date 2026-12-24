@@ -121,13 +121,22 @@ An adapter must document bank/institution coverage, consent screens, refresh cad
 
 ## Provider selection and launch gate
 
-Provider approval is deliberately separate from the generic ingestion pipeline. Public documentation is not enough to promise production access or a legal right to use the data for accounting:
+The first integration candidate for a Mexican accounting pilot is **Syncfy Open Data**, subject to sandbox testing and commercial/legal approval. Its current public product page describes read-only retail and business account transactions in JSON, including descriptions, amounts, dates, references, currency, SPEI tracking and balances. Its Mexico coverage page currently lists banks including BBVA México, Banorte, Santander, Banamex, HSBC, Scotiabank, BanBajío, Banregio, Inbursa, Afirme, Banco Azteca, BanCoppel, STP and others. This is stronger public evidence for a Mexico pilot than a generic LATAM claim; exact business-account availability and transaction permissions must still be confirmed with Syncfy.
 
-- Belvo's current public API availability lists banking information for Brazil; Mexican data products listed there are employment and fiscal, while Mexico is available for payments. Do not configure Belvo as a Mexican transaction feed based only on its general Latin American positioning.
-- Prometeo describes an API for balances, movements and account data with customer authorization. Its public developer docs are password protected, and the service-specific master terms say the applicable functionality and usage are defined by the Order Form. Its banking use and the accounting/reconciliation purpose must be confirmed in a signed commercial/legal scope before enabling it.
-- Finerio Connect advertises banking aggregation and coverage in Mexico; institution-by-institution coverage, API onboarding, webhooks, consent handling, pricing and the permitted accounting use must be confirmed in its technical and commercial proposal.
+**Finerio Connect** remains a second candidate. Its current site markets consent-based bank aggregation and data categorization across Mexico and other LATAM markets. Exact institutions, business-account support, refresh semantics, consent lifecycle, webhook/polling endpoints, price and permitted accounting use must be confirmed in its current technical/commercial package.
 
-No provider is enabled in this repository by default. Production readiness requires: signed data-processing/usage terms, confirmed Mexican institution coverage for the actual pilot bank, provider sandbox credentials, successful consent and revocation tests, webhook signature validation, retry/backfill tests and a complete staging reconciliation run.
+Do not configure **Belvo** as a Mexican bank transaction feed based on its general LATAM positioning: its current API documentation lists banking information for Brazil, while Mexico offerings listed are employment/fiscal information and payments.
+
+**Prometeo** markets bank account aggregation and account information, but its currently published MSA includes restrictions on use of data services for validation of payee/beneficiary bank account details. It should not be selected for recurring accounting ingestion unless a signed Order Form and written terms expressly authorize transaction aggregation and reconciliation for the intended use.
+
+References:
+- Syncfy Open Data: https://syncfy.com/es/products/opendata/
+- Syncfy Mexico institution coverage: https://syncfy.com/es/coverage/
+- Finerio Connect bank aggregation: https://www.finerioconnect.com/products/bank-aggregation
+- Belvo available data in API docs: https://developers.belvo.com/apis/belvoopenapispec
+- Prometeo current MSA: https://prometeoapi.com/en/legal/msa
+
+No provider is enabled in this repository by default. Production readiness requires: signed data-processing/usage terms, confirmed Mexican institution and business-account coverage for the actual pilot bank, provider sandbox credentials, successful consent and revocation tests, native webhook or polling integration, retry/backfill tests and a complete staging reconciliation run.
 
 ## Deployment configuration
 
