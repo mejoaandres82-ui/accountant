@@ -75,3 +75,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/accounting-proposals.sql
+
+      - name: Verify bank statement CSV import, account mapping and no-ledger-write boundary
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/bank-statement-csv-import.sql
