@@ -569,6 +569,29 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION treasury.mark_syncfy_account_synced(
+  p_provider_user_ref text,
+  p_provider_credential_ref text,
+  p_provider_account_ref text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, treasury
+SET row_security = off
+AS $
+BEGIN
+  UPDATE treasury.bank_data_connections
+     SET connection_status='active',last_event_at=now(),last_successful_sync_at=now(),
+         failure_count=0,updated_at=now()
+   WHERE provider_code='syncfy'
+     AND provider_user_ref=p_provider_user_ref
+     AND provider_connection_ref=p_provider_credential_ref
+     AND provider_account_ref=p_provider_account_ref
+     AND connection_status IN ('awaiting_first_sync','active');
+END;
+$;
+
 REVOKE ALL ON FUNCTION treasury.enqueue_syncfy_webhook(text,text,text,text,boolean,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.claim_syncfy_webhook_events(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.finish_syncfy_webhook_event(uuid,boolean,text) FROM PUBLIC;
@@ -576,6 +599,7 @@ REVOKE ALL ON FUNCTION treasury.upsert_syncfy_credential_snapshot(text,text,text
 REVOKE ALL ON FUNCTION treasury.upsert_syncfy_provider_accounts(text,text,jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.list_syncfy_mapped_accounts(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.ingest_syncfy_bank_feed_event(text,text,text,text,text,date,date,text,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION treasury.mark_syncfy_account_synced(text,text,text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION treasury.enqueue_syncfy_webhook(text,text,text,text,boolean,text) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.claim_syncfy_webhook_events(integer) TO nodaltra_api_runtime;
@@ -584,6 +608,7 @@ GRANT EXECUTE ON FUNCTION treasury.upsert_syncfy_credential_snapshot(text,text,t
 GRANT EXECUTE ON FUNCTION treasury.upsert_syncfy_provider_accounts(text,text,jsonb) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.list_syncfy_mapped_accounts(text,text) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.ingest_syncfy_bank_feed_event(text,text,text,text,text,date,date,text,jsonb) TO nodaltra_api_runtime;
+GRANT EXECUTE ON FUNCTION treasury.mark_syncfy_account_synced(text,text,text) TO nodaltra_api_runtime;
 
 COMMIT;
 ),
