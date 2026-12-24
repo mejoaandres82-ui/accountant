@@ -80,3 +80,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/bank-statement-csv-import.sql
+
+      - name: Verify masked bank registration and separate human verification privileges
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/bank-account-lifecycle.sql
