@@ -369,7 +369,7 @@ function safeNumeric(value: unknown): string | null {
 }
 
 function syncfyCredentialAuthorized(credential: SyncfyCredential): boolean {
-  if (credential.is_authorized === false || credential.is_authorized === 0 || credential.is_authorized === "0") return false;
+  if (credential.is_authorized === false || credential.is_authorized === 0) return false;
   const status = typeof credential.status === "string" ? credential.status.toLowerCase() : "";
   return !["error", "disabled", "unauthorized", "reauthentication_required"].includes(status);
 }
@@ -486,7 +486,7 @@ export async function discoverSyncfyCredential(
       siteName,
       institutionName,
       credentialStatus,
-      credential.is_twofa === true || credential.is_twofa === 1 || credential.is_twofa === "1",
+      credential.is_twofa === true || credential.is_twofa === 1,
       syncfyEpochToIso(credential.dt_refresh)
     ]
   );
@@ -883,8 +883,8 @@ async function processOneSyncfyWebhook(env: Env, event: SyncfyWebhookClaim): Pro
           accountRef,
           eventId,
           payloadHash,
-          dates[0],
-          dates[dates.length - 1],
+          dates[0]!,
+          dates[dates.length - 1]!,
           currency,
           JSON.stringify(chunk)
         ]
@@ -905,7 +905,7 @@ export async function processPendingSyncfyWebhooks(env: Env, limit = 10): Promis
   );
   let processed = 0;
   let failed = 0;
-  for (const raw of claimed as SyncfyWebhookClaim[]) {
+  for (const raw of claimed as unknown as SyncfyWebhookClaim[]) {
     try {
       await processOneSyncfyWebhook(env, raw);
       await getDb(env).unsafe(
