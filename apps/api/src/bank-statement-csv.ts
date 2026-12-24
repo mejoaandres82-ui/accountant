@@ -251,3 +251,47 @@ export function parseBankStatementCsv(content: string, defaultCurrency: string):
     totalRows: movements.length
   };
 }
+
+
+export function validateStatementBalances(
+  statement: ParsedBankStatement,
+  openingBalanceValue: string,
+  closingBalanceValue: string
+): { openingBalance: string; closingBalance: string; movementTotal: string } {
+  const opening = decimalToMinorUnits(openingBalanceValue, statement.currency);
+  const closing = decimalToMinorUnits(closingBalanceValue, statement.currency);
+  const movementTotalMinor = statement.rows.reduce((total, row) => total + BigInt(row.amountMinor), 0n);
+  const expectedClosing = BigInt(opening.minor) + movementTotalMinor;
+  if (expectedClosing !== BigInt(closing.minor)) {
+    const factor = 10n ** BigInt(CURRENCY_MINOR_DIGITS[statement.currency]!);
+    const difference = expectedClosing - BigInt(closing.minor);
+    const absolute = difference < 0n ? -difference : difference;
+    const whole = absolute / factor;
+    const fraction = absolute % factor;
+    const amount = (difference < 0n ? "-" : "") + whole.toString() +
+      (CURRENCY_MINOR_DIGITS[statement.currency]!
+        ? "." + fraction.toString().padStart(CURRENCY_MINOR_DIGITS[statement.currency]!, "0")
+        : "");
+    throw new HttpError(
+      422,
+      "STATEMENT_BALANCE_MISMATCH",
+      "Opening balance plus imported movements does not equal closing balance. Difference: " + amount + " " + statement.currency + "."
+    );
+  }
+  return {
+    openingBalance: opening.decimal,
+    closingBalance: closing.decimal,
+    movementTotal: decimalToMinorUnits(amountAsDecimal(movementTotalMinor, statement.currency), statement.currency).decimal
+  };
+}
+
+function amountAsDecimal(minorValue: bigint, currency: string): string {
+  const digits = CURRENCY_MINOR_DIGITS[currency]!;
+  const negative = minorValue < 0n;
+  const absolute = negative ? -minorValue : minorValue;
+  const factor = 10n ** BigInt(digits);
+  const whole = absolute / factor;
+  const fraction = absolute % factor;
+  return (negative ? "-" : "") + whole.toString() +
+    (digits ? "." + fraction.toString().padStart(digits, "0") : "");
+}
