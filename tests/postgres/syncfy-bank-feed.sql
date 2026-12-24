@@ -70,6 +70,16 @@ BEGIN
   END IF;
 
   SELECT prosecdef INTO v_exec FROM pg_proc
+   WHERE oid='treasury.revoke_syncfy_credential(text,text)'::regprocedure;
+  IF v_exec IS DISTINCT FROM true OR NOT has_function_privilege(
+    'nodaltra_api_runtime',
+    'treasury.revoke_syncfy_credential(text,text)',
+    'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'Syncfy credential revocation must be a tenant-bound SECURITY DEFINER function';
+  END IF;
+
+  SELECT prosecdef INTO v_exec FROM pg_proc
    WHERE oid='treasury.enqueue_due_syncfy_webhook_events(integer)'::regprocedure;
   IF v_exec IS DISTINCT FROM true OR NOT has_function_privilege(
     'nodaltra_api_runtime',
