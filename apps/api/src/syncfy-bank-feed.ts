@@ -44,7 +44,7 @@ type SyncfyWebhookClaim = {
   organization_id: string;
   legal_entity_id: string;
   provider_user_ref: string;
-  provider_credential_ref: string;
+  provider_credential_ref: string | null;
   provider_event_id: string;
   event_type: string;
   attempt_count: number;
@@ -671,6 +671,34 @@ function isExecuting(value: unknown): boolean {
   return value === true || value === 1 || value === "1" || value === "true";
 }
 
+function syncfyEndpointList(value: unknown, resource: "credentials" | "accounts" | "transactions"): string[] {
+  if (!Array.isArray(value) || value.length > 100) {
+    throw new HttpError(400, "SYNCFY_WEBHOOK_ENDPOINTS_INVALID", "The Syncfy notification endpoint list is invalid.");
+  }
+  const result: string[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "string" || raw.length > 500) {
+      throw new HttpError(400, "SYNCFY_WEBHOOK_ENDPOINTS_INVALID", "A Syncfy endpoint reference is invalid.");
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(raw, "https://sync.paybook.com");
+    } catch {
+      throw new HttpError(400, "SYNCFY_WEBHOOK_ENDPOINTS_INVALID", "A Syncfy endpoint reference is invalid.");
+    }
+    const allowedHosts = new Set(["sync.paybook.com", "opendata-api.syncfy.com"]);
+    const path = parsed.pathname;
+    if (parsed.protocol !== "https:" || !allowedHosts.has(parsed.hostname) ||
+        parsed.username || parsed.password || parsed.hash ||
+        path.includes("..") || !path.endsWith("/") && path.split("/").includes("") ||
+        !path.toLowerCase().includes("/" + resource + "/")) {
+      throw new HttpError(400, "SYNCFY_WEBHOOK_ENDPOINTS_INVALID", "The Syncfy notification contains an untrusted endpoint reference.");
+    }
+    result.push(path + parsed.search);
+  }
+  return result;
+}
+
 export async function receiveSyncfyWebhook(
   request: Request, env: Env, suppliedSecret: string
 ): Promise<Response> {
@@ -687,33 +715,50 @@ export async function receiveSyncfyWebhook(
   catch { throw new HttpError(400, "SYNCFY_WEBHOOK_INVALID_JSON", "The Syncfy notification is not valid JSON."); }
 
   const providerUserRef = stringValue(body.id_user, "id_user");
-  const credentialRef = body.id_credential == null ? "" : stringValue(body.id_credential, "id_credential");
   const eventType = webhookEventType(body);
   if (!(SYNCFY_WEBHOOK_EVENTS as readonly string[]).includes(eventType)) {
     throw new HttpError(400, "SYNCFY_WEBHOOK_EVENT_UNSUPPORTED", "The Syncfy notification event is not supported.");
   }
+  const endpoints = record(body.endpoints);
+  const credentialEndpoints = syncfyEndpointList(endpoints.credential, "credentials");
+  if (!credentialEndpoints.length) {
+    throw new HttpError(400, "SYNCFY_CREDENTIAL_ENDPOINT_REQUIRED", "The Syncfy notification is missing its credential endpoint.");
+  }
+  if (eventType === "refresh") {
+    const accountEndpoints = syncfyEndpointList(endpoints.accounts, "accounts");
+    const transactionEndpoints = syncfyEndpointList(endpoints.transactions, "transactions");
+    if (!accountEndpoints.length || !transactionEndpoints.length) {
+      throw new HttpError(400, "SYNCFY_REFRESH_ENDPOINTS_REQUIRED", "The Syncfy refresh notification is missing account or transaction endpoints.");
+    }
+  }
+
   const executing = isExecuting(body.is_executing);
   if (executing) {
-    return Response.json({ accepted: true, queued: false, reason: "provider_sync_still_running" }, {
-      status: 202,
+    return Response.json({ handshake: "NODALTRA-ACK", accepted: true, queued: false, reason: "provider_sync_still_running" }, {
+      status: 200,
       headers: { "Cache-Control": "no-store" }
     });
   }
-  if (!credentialRef) {
-    throw new HttpError(400, "SYNCFY_CREDENTIAL_REFERENCE_REQUIRED", "The Syncfy notification is missing its credential reference.");
-  }
 
+  const credentialRef = body.id_credential == null || body.id_credential === ""
+    ? null
+    : stringValue(body.id_credential, "id_credential");
   const payloadHash = await sha256(raw);
-  const jobId = body.id_job_uuid ?? body.id_job;
+  const jobId = body.id_job_uuid ?? body.id_job ?? body.rid;
   const providerEventId = typeof jobId === "string" && jobId.trim()
     ? eventType + ":" + jobId.trim()
-    : eventType + ":" + payloadHash;
+    : eventType + ":" + (await sha256(providerUserRef + "|" + payloadHash)).slice(0, 48);
+
   const result = await getDb(env).unsafe(
     "SELECT treasury.enqueue_syncfy_webhook($1,$2,$3,$4,false,$5) AS result",
     [providerUserRef, credentialRef, providerEventId.slice(0, 180), eventType, payloadHash]
   );
-  return Response.json({ ...(result[0]?.result ?? { accepted: true }), provider: "syncfy" }, {
-    status: 202,
+  return Response.json({
+    handshake: "NODALTRA-ACK",
+    ...(result[0]?.result ?? { accepted: true }),
+    provider: "syncfy"
+  }, {
+    status: 200,
     headers: { "Cache-Control": "no-store" }
   });
 }
@@ -802,101 +847,110 @@ async function syncfyTransactionsForAccount(
 
 async function processOneSyncfyWebhook(env: Env, event: SyncfyWebhookClaim): Promise<void> {
   const token = await createSyncfySessionToken(env, event.provider_user_ref);
-  const credentialRows = responseRows<SyncfyCredential>(
-    await syncfyRequest<unknown>(env, { kind: "token", value: token }, "/credentials", {
-      id_credential: event.provider_credential_ref
-    }, "GET")
+  const allCredentialRows = responseRows<SyncfyCredential>(
+    await syncfyRequest<unknown>(env, { kind: "token", value: token }, "/credentials", {}, "GET")
   );
-  const credential = credentialRows.find(row => String(row.id_credential ?? "") === event.provider_credential_ref) ?? credentialRows[0];
-  if (!credential || String(credential.id_credential ?? "") !== event.provider_credential_ref ||
-      String(credential.id_user ?? "") !== event.provider_user_ref) {
-    throw new HttpError(502, "SYNCFY_CREDENTIAL_OWNERSHIP_MISMATCH", "The Syncfy credential does not belong to its mapped organization.");
+  const credentials = allCredentialRows.filter(credential =>
+    typeof credential.id_credential === "string" &&
+    String(credential.id_user ?? event.provider_user_ref) === event.provider_user_ref &&
+    (!event.provider_credential_ref || credential.id_credential === event.provider_credential_ref)
+  );
+  if (!credentials.length) {
+    if (event.provider_credential_ref) {
+      throw new HttpError(502, "SYNCFY_CREDENTIAL_NOT_FOUND", "Syncfy no longer exposes the credential linked to this notification.");
+    }
+    return;
   }
-  const authorized = syncfyCredentialAuthorized(credential);
-  const site = credential.site && typeof credential.site === "object" ? credential.site : {};
-  const siteOrganization = credential.site_organization && typeof credential.site_organization === "object"
-    ? credential.site_organization
-    : {};
-  await getDb(env).unsafe(
-    "SELECT treasury.upsert_syncfy_credential_snapshot($1,$2,$3,$4,$5,$6,$7::timestamptz)",
-    [
-      event.provider_user_ref,
-      event.provider_credential_ref,
-      String(site.name ?? "").slice(0, 180) || null,
-      String(siteOrganization.name ?? site.name ?? "").slice(0, 180) || null,
-      authorized ? "authorized" : "reauthentication_required",
-      credential.is_twofa === true || credential.is_twofa === 1 || credential.is_twofa === "1",
-      syncfyEpochToIso(credential.dt_refresh)
-    ]
-  );
 
-  if (!authorized) return;
-
-  const accountRows = responseRows<SyncfyAccount>(
-    await syncfyRequest<unknown>(env, { kind: "token", value: token }, "/accounts", {
-      id_credential: event.provider_credential_ref,
-      limit: 200,
-      skip: 0
-    }, "GET")
-  );
-  const accounts = accountRows.filter(account =>
-    typeof account.id_account === "string" &&
-    String(account.id_credential ?? event.provider_credential_ref) === event.provider_credential_ref &&
-    String(account.id_user ?? event.provider_user_ref) === event.provider_user_ref
-  );
-  const normalizedAccounts = accounts.map(account => normalizedSyncfyAccount(account, credential));
-  await getDb(env).unsafe(
-    "SELECT treasury.upsert_syncfy_provider_accounts($1,$2,$3::jsonb)",
-    [event.provider_user_ref, event.provider_credential_ref, JSON.stringify(normalizedAccounts.map(account => ({
-      provider_account_ref: account.providerAccountId,
-      bank_name: account.bankName,
-      account_name: account.accountName,
-      account_reference_masked: account.accountReferenceMasked,
-      currency_code: account.currencyCode,
-      available_balance: account.availableBalance
-    })))]
-  );
-
-  const mapped = await getDb(env).unsafe(
-    "SELECT * FROM treasury.list_syncfy_mapped_accounts($1,$2)",
-    [event.provider_user_ref, event.provider_credential_ref]
-  );
-  for (const linked of mapped as Array<Record<string, unknown>>) {
-    const accountRef = String(linked.provider_account_ref);
-    const currency = String(linked.currency_code).trim().toUpperCase();
-    const transactions = await syncfyTransactionsForAccount(
-      env, token, event.provider_credential_ref, accountRef, currency, linked.last_successful_sync_at
+  for (const credential of credentials) {
+    const credentialRef = String(credential.id_credential);
+    const authorized = syncfyCredentialAuthorized(credential);
+    const site = credential.site && typeof credential.site === "object" ? credential.site : {};
+    const siteOrganization = credential.site_organization && typeof credential.site_organization === "object"
+      ? credential.site_organization
+      : {};
+    await getDb(env).unsafe(
+      "SELECT treasury.upsert_syncfy_credential_snapshot($1,$2,$3,$4,$5,$6,$7::timestamptz)",
+      [
+        event.provider_user_ref,
+        credentialRef,
+        String(site.name ?? "").slice(0, 180) || null,
+        String(siteOrganization.name ?? site.name ?? "").slice(0, 180) || null,
+        authorized ? "authorized" : "reauthentication_required",
+        credential.is_twofa === true || credential.is_twofa === 1,
+        syncfyEpochToIso(credential.dt_refresh)
+      ]
     );
-    const normalized = await normalizeSyncfyTransactions(
-      transactions, currency, event.provider_user_ref, event.provider_credential_ref, accountRef
+    if (!authorized) continue;
+
+    const accountRows = responseRows<SyncfyAccount>(
+      await syncfyRequest<unknown>(env, { kind: "token", value: token }, "/accounts", {
+        id_credential: credentialRef,
+        limit: 200,
+        skip: 0
+      }, "GET")
     );
-    for (let offset = 0, part = 0; offset < normalized.length; offset += 500, part++) {
-      const chunk = normalized.slice(offset, offset + 500);
-      const dates = chunk.map(row => String(row.booking_date)).sort();
-      const eventId = "syncfy-" + (await sha256(event.provider_event_id + "|" + accountRef + "|" + part)).slice(0, 48);
-      const payloadHash = await sha256(JSON.stringify(chunk));
+    const accounts = accountRows.filter(account =>
+      typeof account.id_account === "string" &&
+      String(account.id_credential ?? credentialRef) === credentialRef &&
+      String(account.id_user ?? event.provider_user_ref) === event.provider_user_ref
+    );
+    const normalizedAccounts = accounts.map(account => normalizedSyncfyAccount(account, credential));
+    await getDb(env).unsafe(
+      "SELECT treasury.upsert_syncfy_provider_accounts($1,$2,$3::jsonb)",
+      [event.provider_user_ref, credentialRef, JSON.stringify(normalizedAccounts.map(account => ({
+        provider_account_ref: account.providerAccountId,
+        bank_name: account.bankName,
+        account_name: account.accountName,
+        account_reference_masked: account.accountReferenceMasked,
+        currency_code: account.currencyCode,
+        available_balance: account.availableBalance
+      })))]
+    );
+
+    const mapped = await getDb(env).unsafe(
+      "SELECT * FROM treasury.list_syncfy_mapped_accounts($1,$2)",
+      [event.provider_user_ref, credentialRef]
+    );
+    for (const linked of mapped as unknown as Array<Record<string, unknown>>) {
+      const accountRef = String(linked.provider_account_ref);
+      const currency = String(linked.currency_code).trim().toUpperCase();
+      const transactions = await syncfyTransactionsForAccount(
+        env, token, credentialRef, accountRef, currency, linked.last_successful_sync_at
+      );
+      const normalized = await normalizeSyncfyTransactions(
+        transactions, currency, event.provider_user_ref, credentialRef, accountRef
+      );
+      for (let offset = 0, part = 0; offset < normalized.length; offset += 500, part++) {
+        const chunk = normalized.slice(offset, offset + 500);
+        const dates = chunk.map(row => String(row.booking_date)).sort();
+        const periodStart = dates[0];
+        const periodEnd = dates[dates.length - 1];
+        if (!periodStart || !periodEnd) continue;
+        const eventId = "syncfy-" + (await sha256(event.provider_event_id + "|" + accountRef + "|" + part)).slice(0, 48);
+        const payloadHash = await sha256(JSON.stringify(chunk));
+        await getDb(env).unsafe(
+          "SELECT treasury.ingest_syncfy_bank_feed_event($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9::jsonb)",
+          [
+            event.provider_user_ref,
+            credentialRef,
+            accountRef,
+            eventId,
+            payloadHash,
+            periodStart,
+            periodEnd,
+            currency,
+            JSON.stringify(chunk)
+          ]
+        );
+      }
       await getDb(env).unsafe(
-        "SELECT treasury.ingest_syncfy_bank_feed_event($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9::jsonb)",
-        [
-          event.provider_user_ref,
-          event.provider_credential_ref,
-          accountRef,
-          eventId,
-          payloadHash,
-          dates[0]!,
-          dates[dates.length - 1]!,
-          currency,
-          JSON.stringify(chunk)
-        ]
+        "SELECT treasury.mark_syncfy_account_synced($1,$2,$3)",
+        [event.provider_user_ref, credentialRef, accountRef]
       );
     }
-    await getDb(env).unsafe(
-      "SELECT treasury.mark_syncfy_account_synced($1,$2,$3)",
-      [event.provider_user_ref, event.provider_credential_ref, accountRef]
-    );
   }
 }
-
 export async function processPendingSyncfyWebhooks(env: Env, limit = 10): Promise<void> {
   if (!env.BANK_FEED_SYNCFY_API_KEY?.trim()) return;
   const claimed = await getDb(env).unsafe(
