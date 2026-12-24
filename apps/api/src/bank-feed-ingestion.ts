@@ -136,10 +136,11 @@ async function sha256(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function hexBytes(value: string): Uint8Array {
-  const bytes = new Uint8Array(value.length / 2);
+function hexBytes(value: string): ArrayBuffer {
+  const buffer = new ArrayBuffer(value.length / 2);
+  const bytes = new Uint8Array(buffer);
   for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
-  return bytes;
+  return buffer;
 }
 
 export async function verifyBankFeedSignature(
