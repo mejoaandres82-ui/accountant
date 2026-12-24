@@ -2,6 +2,7 @@ import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
 import { decimalToMinorUnits, parseBankStatementCsv, validateStatementBalances } from "./bank-statement-csv";
 import { HttpError } from "./errors";
+import { parseBankAccountRegistration, parseBankAccountVerification } from "./bank-account-lifecycle";
 import { reconcileBankLedger, type ReconciliationRow } from "./bank-reconciliation";
 import type { Env } from "./types";
 
@@ -12,6 +13,8 @@ type PermissionSet = {
   canPropose?: boolean;
   canReview?: boolean;
   canApprove?: boolean;
+  canManageAccounts?: boolean;
+  canVerifyAccounts?: boolean;
 };
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -47,7 +50,9 @@ async function permissionsFor(tx: any): Promise<PermissionSet> {
     "platform.has_permission('legal_entity.read_own') AS \"canReadOwn\"," +
     "platform.has_permission('journal.propose') AS \"canPropose\"," +
     "platform.has_permission('decision.review') AS \"canReview\"," +
-    "platform.has_permission('decision.approve') AS \"canApprove\""
+    "platform.has_permission('decision.approve') AS \"canApprove\"," +
+    "platform.has_permission('treasury.account.manage') AS \"canManageAccounts\"," +
+    "platform.has_permission('treasury.account.verify') AS \"canVerifyAccounts\""
   );
   return (rows[0] ?? {}) as PermissionSet;
 }
@@ -148,7 +153,7 @@ export async function listBankAccounts(
     if (!entities.length) throw new HttpError(404, "LEGAL_ENTITY_NOT_FOUND", "The active legal entity was not found.");
 
     const bankAccounts = await tx.unsafe(
-      "SELECT b.id,b.bank_name,b.account_reference_masked,b.currency_code,b.verification_status," +
+      "SELECT b.id,b.bank_name,b.account_reference_masked,b.currency_code,b.verification_status,b.created_by," +
       "m.id AS mapping_id,m.ledger_account_id,m.reference_mode,c.account_code,c.account_name " +
       "FROM treasury.bank_accounts b " +
       "LEFT JOIN treasury.bank_account_ledger_mappings m ON m.organization_id=b.organization_id " +
@@ -165,9 +170,155 @@ export async function listBankAccounts(
       "ORDER BY account_code",
       [organizationId, legalEntityId]
     );
-    return { bankAccounts, ledgerAccounts, canConfigureMapping: permissions.canPropose === true };
+    return {
+      bankAccounts,
+      ledgerAccounts,
+      canConfigureMapping: permissions.canPropose === true,
+      canCreateBankAccount: permissions.canManageAccounts === true,
+      canVerifyBankAccount: permissions.canVerifyAccounts === true,
+      currentUserId: String(context.user_id)
+    };
   });
   return responseJson({ organizationId, legalEntityId, ...result });
+}
+
+export async function createBankAccount(
+  request: Request, env: Env, orgId: string, traceId: string
+): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const body = await requestBody(request, 32_000);
+  const input = parseBankAccountRegistration(body);
+
+  const result = await getDb(env).begin(async (tx: any) => {
+    const context = await contextFor(tx, organizationId, auth.subject);
+    const permissions = await permissionsFor(tx);
+    if (permissions.canManageAccounts !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "The treasury.account.manage permission is required.");
+    }
+    assertEntityScope(context, permissions, input.legalEntityId);
+    const entities = await tx.unsafe(
+      "SELECT id FROM tenancy.legal_entities WHERE organization_id=$1::uuid AND id=$2::uuid AND status='active'",
+      [organizationId, input.legalEntityId]
+    );
+    if (!entities.length) throw new HttpError(404, "LEGAL_ENTITY_NOT_FOUND", "The active legal entity was not found.");
+
+    const duplicateRows = await tx.unsafe(
+      "SELECT id,verification_status FROM treasury.bank_accounts " +
+      "WHERE organization_id=$1::uuid AND legal_entity_id=$2::uuid AND lower(bank_name)=lower($3) " +
+      "AND account_reference_masked=$4 AND currency_code=$5 AND verification_status<>'blocked' LIMIT 1",
+      [organizationId, input.legalEntityId, input.bankName, input.accountReferenceMasked, input.currencyCode]
+    );
+    if (duplicateRows.length) {
+      throw new HttpError(409, "BANK_ACCOUNT_ALREADY_REGISTERED", "This masked bank account is already registered for the legal entity.");
+    }
+
+    const accountId = uuid();
+    const inserted = await tx.unsafe(
+      "INSERT INTO treasury.bank_accounts " +
+      "(id,organization_id,legal_entity_id,bank_name,account_reference_masked,currency_code,verification_status,effective_from,created_by) " +
+      "VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,'unverified',$7::date,$8::uuid) " +
+      "RETURNING id,bank_name,account_reference_masked,currency_code,verification_status,effective_from,created_by",
+      [accountId, organizationId, input.legalEntityId, input.bankName, input.accountReferenceMasked,
+        input.currencyCode, input.effectiveFrom, String(context.user_id)]
+    );
+    await writeAudit(tx, organizationId, String(context.user_id), "treasury.bank_account.registered",
+      "bank_account", accountId, traceId, {
+        legalEntityId: input.legalEntityId,
+        bankName: input.bankName,
+        accountReferenceMasked: input.accountReferenceMasked,
+        currencyCode: input.currencyCode,
+        verificationStatus: "unverified"
+      });
+    await writeOutbox(tx, organizationId, "bank_account", accountId,
+      "treasury.bank_account.registered", {
+        bankAccountId: accountId,
+        legalEntityId: input.legalEntityId,
+        verificationStatus: "unverified"
+      });
+    return inserted[0];
+  });
+
+  return responseJson({
+    bankAccount: result,
+    message: "Bank account registered as unverified. A different authorized reviewer must verify it before statement import."
+  }, 201);
+}
+
+export async function verifyBankAccount(
+  request: Request, env: Env, orgId: string, bankAccountIdRaw: string, traceId: string
+): Promise<Response> {
+  const auth = await authenticate(request, env);
+  const organizationId = assertUuid(orgId);
+  const bankAccountId = assertUuid(bankAccountIdRaw);
+  const body = await requestBody(request, 32_000);
+  const input = parseBankAccountVerification(body);
+
+  const result = await getDb(env).begin(async (tx: any) => {
+    const context = await contextFor(tx, organizationId, auth.subject);
+    const permissions = await permissionsFor(tx);
+    if (permissions.canVerifyAccounts !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "The treasury.account.verify permission is required.");
+    }
+    const rows = await tx.unsafe(
+      "SELECT id,legal_entity_id,created_by,verification_status FROM treasury.bank_accounts " +
+      "WHERE organization_id=$1::uuid AND id=$2::uuid FOR UPDATE",
+      [organizationId, bankAccountId]
+    );
+    const account = rows[0];
+    if (!account) throw new HttpError(404, "BANK_ACCOUNT_NOT_FOUND", "The bank account was not found.");
+    assertEntityScope(context, permissions, String(account.legal_entity_id));
+    if (account.verification_status !== "unverified") {
+      throw new HttpError(409, "BANK_ACCOUNT_NOT_PENDING_VERIFICATION", "Only unverified bank accounts can be verified.");
+    }
+    if (account.created_by && String(account.created_by) === String(context.user_id)) {
+      throw new HttpError(403, "SELF_VERIFICATION_PROHIBITED", "The user who registered this bank account cannot verify it.");
+    }
+    if (input.sourceReferenceId) {
+      const evidence = await tx.unsafe(
+        "SELECT id FROM documents.external_references " +
+        "WHERE organization_id=$1::uuid AND id=$2::uuid AND legal_entity_id=$3::uuid " +
+        "AND document_type='bank_statement' AND status IN ('pending_review','accepted')",
+        [organizationId, input.sourceReferenceId, String(account.legal_entity_id)]
+      );
+      if (!evidence.length) {
+        throw new HttpError(404, "BANK_VERIFICATION_EVIDENCE_NOT_FOUND", "The bank statement evidence reference was not found for this legal entity.");
+      }
+    }
+
+    await tx.unsafe(
+      "INSERT INTO treasury.bank_account_verification_events " +
+      "(organization_id,bank_account_id,actor_id,decision,verification_method,review_note,source_reference_id) " +
+      "VALUES ($1::uuid,$2::uuid,$3::uuid,'verified',$4,$5,$6::uuid)",
+      [organizationId, bankAccountId, String(context.user_id), input.verificationMethod,
+        input.reviewNote, input.sourceReferenceId]
+    );
+    const updated = await tx.unsafe(
+      "UPDATE treasury.bank_accounts SET verification_status='verified' " +
+      "WHERE organization_id=$1::uuid AND id=$2::uuid AND verification_status='unverified' " +
+      "RETURNING id,bank_name,account_reference_masked,currency_code,verification_status",
+      [organizationId, bankAccountId]
+    );
+    if (!updated.length) throw new HttpError(409, "BANK_ACCOUNT_VERIFICATION_CONFLICT", "The bank account verification state changed.");
+    await writeAudit(tx, organizationId, String(context.user_id), "treasury.bank_account.verified",
+      "bank_account", bankAccountId, traceId, {
+        verificationMethod: input.verificationMethod,
+        sourceReferenceId: input.sourceReferenceId,
+        note: input.reviewNote
+      });
+    await writeOutbox(tx, organizationId, "bank_account", bankAccountId,
+      "treasury.bank_account.verified", {
+        bankAccountId,
+        legalEntityId: String(account.legal_entity_id),
+        verificationMethod: input.verificationMethod
+      });
+    return updated[0];
+  });
+
+  return responseJson({
+    bankAccount: result,
+    message: "Bank account verification was recorded. Statement imports are now enabled."
+  });
 }
 
 export async function setBankAccountLedgerMapping(
