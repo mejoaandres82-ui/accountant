@@ -985,6 +985,10 @@ async function processOneSyncfyWebhook(env: Env, event: SyncfyWebhookClaim): Pro
 }
 export async function processPendingSyncfyWebhooks(env: Env, limit = 10): Promise<void> {
   if (!env.BANK_FEED_SYNCFY_API_KEY?.trim()) return;
+  await getDb(env).unsafe(
+    "SELECT treasury.enqueue_due_syncfy_webhook_events($1::integer)",
+    [limit]
+  );
   const claimed = await getDb(env).unsafe(
     "SELECT * FROM treasury.claim_syncfy_webhook_events($1::integer)",
     [limit]
