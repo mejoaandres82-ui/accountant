@@ -24,18 +24,30 @@ This is the first executable API slice on top of the v4 database model. It imple
 - GET /api/v1/orgs/:orgId/treasury/bank-feed-connections?legalEntityId=... — lists automatic feed connection status without exposing provider references.
 - POST /api/v1/orgs/:orgId/treasury/bank-feed-connections — registers an already-authorized provider link; requires a verified bank account, consent reference and accounts/transactions scopes.
 - POST /api/v1/integrations/bank-feeds/:providerCode/events — accepts HMAC-signed normalized movements, deduplicates events/transactions and proposes exact reconciliation matches; no journal posting.
+- POST /api/v1/orgs/:orgId/treasury/syncfy/session — creates/reuses one Syncfy API user per legal entity, ensures the native webhook subscription and returns a short-lived Widget v3 session token.
+- POST /api/v1/orgs/:orgId/treasury/syncfy/credentials/:credentialId/discover — verifies provider-user ownership and discovers masked account metadata.
+- GET /api/v1/orgs/:orgId/treasury/syncfy/accounts?legalEntityId=... — lists Syncfy accounts and local mapping state without raw bank account numbers.
+- POST /api/v1/orgs/:orgId/treasury/syncfy/accounts/map — binds a Syncfy provider account to an independently verified local bank account.
+- POST /api/v1/integrations/syncfy/webhook/:secretPath — provider-native Syncfy webhook callback, protected by a high-entropy HTTPS callback path secret and provider-user-to-tenant checks.
+
 
 ## Automatic bank feed ingestion
 
-The provider-neutral, signed push-ingestion contract is documented in [AUTOMATIC_BANK_FEEDS.md](../../docs/AUTOMATIC_BANK_FEEDS.md).
+Two feed paths are available:
 
-Optional protected Worker configuration:
-- Worker variable BANK_FEED_ALLOWED_PROVIDERS: comma-separated provider slugs approved after institution coverage and contractual review. Empty by default.
-- Worker secret BANK_FEED_WEBHOOK_SECRET: HMAC-SHA256 secret for the canonical provider bridge. Never commit it.
+- Generic providers can use the normalized HMAC webhook described in [AUTOMATIC_BANK_FEEDS.md](../../docs/AUTOMATIC_BANK_FEEDS.md).
+- Syncfy has a native Widget v3 authorization flow, native webhook receiver, per-legal-entity provider user, account discovery/mapping, scheduled transaction synchronization and bounded retry inbox. The detailed flow and current provider security boundary are described in that document.
 
-Connection registration accepts only provider-issued opaque connection/account references and customer consent metadata. It never accepts bank usernames, passwords, provider API keys or access/refresh tokens. Webhook ingestion requires the linked Accountant bank account to be verified. Events are authenticated, timestamp-limited and idempotent. Exact one-to-one matches may be proposed; everything else requires review, and the general ledger is never changed.
+Protected Cloudflare Worker configuration for Syncfy:
+- Secret BANK_FEED_SYNCFY_API_KEY: provider API key. Start with Syncfy sandbox credentials.
+- Secret BANK_FEED_SYNCFY_WEBHOOK_URL: complete HTTPS callback URL with a random path secret of at least 32 URL-safe characters, ending in /api/v1/integrations/syncfy/webhook/{secret}.
+- Variable BANK_FEED_SYNCFY_MODE: explicitly sandbox or production.
 
-The implemented boundary is automatic push ingestion. The vendor-specific Connect Widget, customer authorization start/callback adapter, provider-native webhook translator and polling/backfill client are not yet included. Do not enable a provider until its Mexican bank coverage, technical interface, consent/revocation flow, commercial scope and permitted accounting use are confirmed. CSV import remains a fallback until that adapter is delivered and verified.
+Syncfy public webhook documentation does not define an HMAC callback signature. Accountant therefore authenticates the callback using the unguessable HTTPS URL path secret, validates that the webhook id_user belongs to one active provider user/tenant, and checks the credential's id_user again before processing. The event inbox is not directly writable by the API runtime role. If Syncfy enables signed callbacks for the contracted account, add native signature verification as an additional check.
+
+The scheduled Worker processes pending Syncfy callbacks every fifteen minutes. A provider callback triggers credential/account discovery and server-to-server retrieval of transaction pages; each provider movement is normalized and inserted through the existing treasury import boundary. Exact matches are proposals only; there is no journal posting. The user authorizes bank access once in the Syncfy widget; any later MFA/reauthentication must be completed by the account holder through the widget.
+
+No provider API key, Syncfy session token, username, bank password, OTP, refresh token or complete account number is persisted. The portal receives a short-lived Syncfy session token solely to initialize the widget. No R2 or object-storage binding is required.
 
 ## Required production environment
 
