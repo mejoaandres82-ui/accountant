@@ -1,4 +1,5 @@
 import { config } from "./config";
+import { createSyncfyBankFeedPanel } from "./syncfy-bank-feed";
 
 type BankAccount = {
   id: string;
@@ -494,7 +495,7 @@ export function openReconciliationPreview(token: string, organizationId: string,
   verificationPanel.append(verificationTitle, verificationMethodLabel, verificationMethod,
     evidenceReferenceLabel, evidenceReference, verificationList);
   mappingPanel.append(mappingTitle, ledgerLabel, ledgerSelect, referenceLabel, referenceMode, saveMapping);
-  dialog.append(title, note, registrationPanel, verificationPanel, bankLabel, bankSelect, mappingStatus, mappingPanel,
+  dialog.append(title, note, createSyncfyBankFeedPanel(token, organizationId, entityId), registrationPanel, verificationPanel, bankLabel, bankSelect, mappingStatus, mappingPanel,
     periodLabel, period, openingLabel, openingBalance, closingLabel, closingBalance,
     fileLabel, file, importButton, refreshButton, output, resultsTitle, results, close);
   document.body.append(dialog);
