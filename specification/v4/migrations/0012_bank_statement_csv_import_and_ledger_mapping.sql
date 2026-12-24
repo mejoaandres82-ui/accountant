@@ -87,4 +87,35 @@ GRANT UPDATE(status,approved_by) ON treasury.reconciliation_matches TO nodaltra_
 GRANT SELECT,INSERT,UPDATE ON treasury.bank_account_ledger_mappings TO nodaltra_api_runtime;
 GRANT SELECT ON documents.external_references TO nodaltra_api_runtime;
 
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_active_reconciliation_bank_line
+  ON treasury.reconciliation_matches(organization_id,bank_transaction_id,journal_line_id)
+  WHERE status IN ('proposed','approved');
+
+CREATE TABLE IF NOT EXISTS treasury.reconciliation_match_review_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id uuid NOT NULL,
+  reconciliation_match_id uuid NOT NULL,
+  actor_id uuid NOT NULL REFERENCES identity.users(id),
+  decision text NOT NULL CHECK (decision IN ('approve','reject')),
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_reconciliation_match_review_note CHECK (
+    decision='approve' OR (note IS NOT NULL AND length(btrim(note)) BETWEEN 5 AND 1000)
+  ),
+  CONSTRAINT uq_reconciliation_match_review_events_org_id UNIQUE (organization_id,id),
+  CONSTRAINT fk_reconciliation_match_review_event_match
+    FOREIGN KEY (organization_id,reconciliation_match_id)
+    REFERENCES treasury.reconciliation_matches(organization_id,id)
+);
+
+ALTER TABLE treasury.reconciliation_match_review_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE treasury.reconciliation_match_review_events FORCE ROW LEVEL SECURITY;
+CREATE POLICY reconciliation_match_review_events_tenant
+  ON treasury.reconciliation_match_review_events
+  USING (organization_id=platform.current_organization_id())
+  WITH CHECK (organization_id=platform.current_organization_id());
+
+GRANT SELECT,INSERT ON treasury.reconciliation_match_review_events TO nodaltra_api_runtime;
+
 COMMIT;
