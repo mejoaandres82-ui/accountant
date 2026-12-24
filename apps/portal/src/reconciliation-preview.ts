@@ -11,6 +11,7 @@ type BankAccount = {
   reference_mode: string | null;
   account_code: string | null;
   account_name: string | null;
+  created_by: string | null;
 };
 type LedgerAccount = {
   id: string;
@@ -35,6 +36,9 @@ type AccountsResponse = {
   bankAccounts?: BankAccount[];
   ledgerAccounts?: LedgerAccount[];
   canConfigureMapping?: boolean;
+  canCreateBankAccount?: boolean;
+  canVerifyBankAccount?: boolean;
+  currentUserId?: string;
   error?: { message?: string };
 };
 type BatchResponse = {
@@ -61,6 +65,61 @@ export function openReconciliationPreview(token: string, organizationId: string,
   title.textContent = "Conciliación bancaria · importación CSV";
   const note = document.createElement("p");
   note.textContent = "El archivo se procesa en memoria y no se conserva. Los movimientos se guardan en PostgreSQL; solo se proponen coincidencias exactas contra asientos ya contabilizados. La aprobación no modifica el libro mayor.";
+
+  const registrationPanel = document.createElement("section");
+  registrationPanel.style.cssText = "padding:14px;border:1px solid #e2e8f0;border-radius:10px;margin:12px 0";
+  const registrationTitle = document.createElement("strong");
+  registrationTitle.textContent = "Registrar cuenta bancaria";
+  const bankNameInput = document.createElement("input");
+  bankNameInput.type = "text";
+  bankNameInput.maxLength = 120;
+  bankNameInput.placeholder = "Nombre del banco";
+  bankNameInput.style.cssText = "display:block;width:100%;box-sizing:border-box;padding:10px;margin:10px 0";
+  const maskedReferenceInput = document.createElement("input");
+  maskedReferenceInput.type = "text";
+  maskedReferenceInput.maxLength = 24;
+  maskedReferenceInput.placeholder = "•••• 1234 (solo últimos 4 dígitos)";
+  maskedReferenceInput.style.cssText = "display:block;width:100%;box-sizing:border-box;padding:10px;margin:10px 0";
+  const currencySelect = document.createElement("select");
+  currencySelect.style.cssText = "display:block;width:100%;box-sizing:border-box;padding:10px;margin:10px 0";
+  for (const currency of ["MXN","USD","CAD","EUR","GBP","AUD","NZD","CHF","JPY","KRW","CLP","VND","KWD","BHD","JOD","OMR","TND"]) {
+    const option = document.createElement("option");
+    option.value = currency;
+    option.textContent = currency;
+    currencySelect.append(option);
+  }
+  const createBankButton = document.createElement("button");
+  createBankButton.className = "button button--secondary";
+  createBankButton.textContent = "Registrar como no verificada";
+  const verificationPanel = document.createElement("section");
+  verificationPanel.style.cssText = "padding:14px;border:1px solid #e2e8f0;border-radius:10px;margin:12px 0";
+  const verificationTitle = document.createElement("strong");
+  verificationTitle.textContent = "Cuentas pendientes de verificación";
+  const verificationMethodLabel = document.createElement("label");
+  verificationMethodLabel.textContent = "Método de verificación humana";
+  verificationMethodLabel.style.cssText = "display:block;font-weight:600;margin:10px 0 6px";
+  const verificationMethod = document.createElement("select");
+  verificationMethod.style.cssText = "display:block;width:100%;box-sizing:border-box;padding:10px";
+  for (const [value,labelText] of [
+    ["bank_statement_review","Revisión de estado de cuenta"],
+    ["bank_portal_confirmation","Confirmación en portal bancario"],
+    ["in_person_confirmation","Confirmación presencial"]
+  ]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = labelText;
+    verificationMethod.append(option);
+  }
+  const evidenceReferenceLabel = document.createElement("label");
+  evidenceReferenceLabel.textContent = "ID de referencia del estado de cuenta (opcional)";
+  evidenceReferenceLabel.style.cssText = "display:block;font-weight:600;margin:10px 0 6px";
+  const evidenceReference = document.createElement("input");
+  evidenceReference.type = "text";
+  evidenceReference.placeholder = "UUID de la referencia documental";
+  evidenceReference.style.cssText = "display:block;width:100%;box-sizing:border-box;padding:10px";
+  const verificationList = document.createElement("div");
+  verificationList.style.cssText = "display:grid;gap:8px;margin-top:12px";
+
   const bankLabel = document.createElement("label");
   bankLabel.textContent = "Cuenta bancaria verificada";
   bankLabel.style.cssText = "display:block;font-weight:600;margin:14px 0 6px";
@@ -147,6 +206,9 @@ export function openReconciliationPreview(token: string, organizationId: string,
   let bankAccounts: BankAccount[] = [];
   let ledgerAccounts: LedgerAccount[] = [];
   let canConfigureMapping = false;
+  let canCreateBankAccount = false;
+  let canVerifyBankAccount = false;
+  let currentUserId = "";
   let activeBatchId = "";
 
   function button(label: string, action: () => Promise<void>): HTMLButtonElement {
@@ -200,12 +262,50 @@ export function openReconciliationPreview(token: string, organizationId: string,
       option.value = account.id;
       option.textContent = account.bank_name + " · " + account.account_reference_masked + " · " +
         account.currency_code + " · " + account.verification_status;
-      if (account.verification_status !== "verified") option.disabled = true;
       bankSelect.append(option);
     }
     if (preferredId && bankAccounts.some(account => account.id === preferredId)) bankSelect.value = preferredId;
     else if (bankAccounts.length) bankSelect.value = bankAccounts.find(account => account.verification_status === "verified")?.id ?? bankAccounts[0]!.id;
+    renderVerificationQueue();
     updateMappingState();
+  }
+
+  function renderVerificationQueue(): void {
+    verificationList.replaceChildren();
+    const pending = bankAccounts.filter(account => account.verification_status === "unverified");
+    if (!pending.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "No hay cuentas pendientes de verificación.";
+      verificationList.append(empty);
+      return;
+    }
+    for (const account of pending) {
+      const card = document.createElement("section");
+      card.style.cssText = "border:1px solid #e2e8f0;border-radius:8px;padding:10px";
+      const summary = document.createElement("strong");
+      summary.textContent = account.bank_name + " · " + account.account_reference_masked + " · " + account.currency_code;
+      const status = document.createElement("p");
+      status.style.cssText = "font-size:13px;color:#475569;margin:5px 0";
+      status.textContent = account.created_by && account.created_by === currentUserId
+        ? "La registraste tú. Debe verificarla otra persona con rol reviewer."
+        : "Cuenta registrada; todavía no permite importar estados de cuenta.";
+      card.append(summary, status);
+      if (canVerifyBankAccount && (!account.created_by || account.created_by !== currentUserId)) {
+        card.append(button("Verificar cuenta", async () => {
+          const reviewNote = window.prompt("Describe qué verificaste (nombre legal, titularidad y últimos dígitos). Mínimo 10 caracteres:");
+          if (!reviewNote || reviewNote.trim().length < 10) throw new Error("Se requiere una nota de verificación de al menos 10 caracteres.");
+          const evidenceId = evidenceReference.value.trim();
+          const result = await api("/treasury/bank-accounts/" + encodeURIComponent(account.id) + "/verify", "POST", {
+            verificationMethod: verificationMethod.value,
+            reviewNote: reviewNote.trim(),
+            sourceReferenceId: evidenceId || null
+          });
+          output.textContent = result.message ?? "Cuenta bancaria verificada.";
+          await refreshAccounts(account.id);
+        }));
+      }
+      verificationList.append(card);
+    }
   }
 
   function updateMappingState(): void {
@@ -236,11 +336,16 @@ export function openReconciliationPreview(token: string, organizationId: string,
       bankAccounts = result.bankAccounts ?? [];
       ledgerAccounts = result.ledgerAccounts ?? [];
       canConfigureMapping = result.canConfigureMapping === true;
+      canCreateBankAccount = result.canCreateBankAccount === true;
+      canVerifyBankAccount = result.canVerifyBankAccount === true;
+      currentUserId = result.currentUserId ?? "";
+      registrationPanel.hidden = !canCreateBankAccount;
+      verificationPanel.hidden = !canVerifyBankAccount;
       renderLedgerAccounts();
       renderBankAccounts(preferredId);
       mappingPanel.hidden = !canConfigureMapping;
       if (!canConfigureMapping) mappingStatus.textContent += " El rol actual no puede cambiar la vinculación.";
-      if (!bankAccounts.length) mappingStatus.textContent = "No hay cuentas bancarias registradas para esta entidad. Deben existir y estar verificadas antes de importar.";
+      if (!bankAccounts.length) mappingStatus.textContent = "No hay cuentas bancarias registradas para esta entidad. Registra una y solicita verificación para habilitar la importación.";
     } finally {
       refreshButton.disabled = false;
     }
@@ -298,6 +403,28 @@ export function openReconciliationPreview(token: string, organizationId: string,
     const result = await api("/treasury/bank-statements/" + encodeURIComponent(batchId)) as BatchResponse;
     renderMovements(result);
   }
+
+  createBankButton.onclick = async () => {
+    createBankButton.disabled = true;
+    output.textContent = "Registrando cuenta bancaria...";
+    try {
+      const result = await api("/treasury/bank-accounts", "POST", {
+        legalEntityId: entityId,
+        bankName: bankNameInput.value.trim(),
+        accountReferenceMasked: maskedReferenceInput.value.trim(),
+        currencyCode: currencySelect.value
+      });
+      bankNameInput.value = "";
+      maskedReferenceInput.value = "";
+      output.textContent = result.message ?? "Cuenta registrada como no verificada.";
+      const preferredId = result.bankAccount?.id as string | undefined;
+      await refreshAccounts(preferredId);
+    } catch (error) {
+      output.textContent = error instanceof Error ? error.message : "No fue posible registrar la cuenta.";
+    } finally {
+      createBankButton.disabled = false;
+    }
+  };
 
   bankSelect.addEventListener("change", updateMappingState);
   ledgerSelect.addEventListener("change", updateMappingState);
@@ -363,8 +490,11 @@ export function openReconciliationPreview(token: string, organizationId: string,
     }
   };
 
+  registrationPanel.append(registrationTitle, bankNameInput, maskedReferenceInput, currencySelect, createBankButton);
+  verificationPanel.append(verificationTitle, verificationMethodLabel, verificationMethod,
+    evidenceReferenceLabel, evidenceReference, verificationList);
   mappingPanel.append(mappingTitle, ledgerLabel, ledgerSelect, referenceLabel, referenceMode, saveMapping);
-  dialog.append(title, note, bankLabel, bankSelect, mappingStatus, mappingPanel,
+  dialog.append(title, note, registrationPanel, verificationPanel, bankLabel, bankSelect, mappingStatus, mappingPanel,
     periodLabel, period, openingLabel, openingBalance, closingLabel, closingBalance,
     fileLabel, file, importButton, refreshButton, output, resultsTitle, results, close);
   document.body.append(dialog);
