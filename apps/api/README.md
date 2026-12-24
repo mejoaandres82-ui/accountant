@@ -21,6 +21,22 @@ This is the first executable API slice on top of the v4 database model. It imple
 - GET /api/v1/orgs/:orgId/documents — permission-aware document workbench listing with status/type/entity filters, contributor own-document restriction, and bounded keyset pagination.
 - GET /api/v1/orgs/:orgId/documents/:documentId — reads document metadata for an authorized organization member; contributors can read only their own uploads. Storage keys and object credentials are never returned.
 
+- GET /api/v1/orgs/:orgId/treasury/bank-feed-connections?legalEntityId=... — lists automatic feed connection status without exposing provider references.
+- POST /api/v1/orgs/:orgId/treasury/bank-feed-connections — registers an already-authorized provider link; requires a verified bank account, consent reference and accounts/transactions scopes.
+- POST /api/v1/integrations/bank-feeds/:providerCode/events — accepts HMAC-signed normalized movements, deduplicates events/transactions and proposes exact reconciliation matches; no journal posting.
+
+## Automatic bank feed ingestion
+
+The provider-neutral, signed push-ingestion contract is documented in [AUTOMATIC_BANK_FEEDS.md](../../docs/AUTOMATIC_BANK_FEEDS.md).
+
+Optional protected Worker configuration:
+- Worker variable BANK_FEED_ALLOWED_PROVIDERS: comma-separated provider slugs approved after institution coverage and contractual review. Empty by default.
+- Worker secret BANK_FEED_WEBHOOK_SECRET: HMAC-SHA256 secret for the canonical provider bridge. Never commit it.
+
+Connection registration accepts only provider-issued opaque connection/account references and customer consent metadata. It never accepts bank usernames, passwords, provider API keys or access/refresh tokens. Webhook ingestion requires the linked Accountant bank account to be verified. Events are authenticated, timestamp-limited and idempotent. Exact one-to-one matches may be proposed; everything else requires review, and the general ledger is never changed.
+
+The implemented boundary is automatic push ingestion. The vendor-specific Connect Widget, customer authorization start/callback adapter, provider-native webhook translator and polling/backfill client are not yet included. Do not enable a provider until its Mexican bank coverage, technical interface, consent/revocation flow, commercial scope and permitted accounting use are confirmed. CSV import remains a fallback until that adapter is delivered and verified.
+
 ## Required production environment
 
 Production is configured through the GitHub Environment named `production`; do not commit real identifiers or credentials into this file or `wrangler.toml`.
