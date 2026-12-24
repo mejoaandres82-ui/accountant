@@ -105,6 +105,8 @@ async function request<T>(
 let widgetAssetsPromise: Promise<void> | null = null;
 
 function loadSyncfyWidgetAssets(): Promise<void> {
+  const globalWindow = window as Window & { global?: Window };
+  if (!globalWindow.global) globalWindow.global = window;
   if (window.SyncfyWidget) return Promise.resolve();
   if (widgetAssetsPromise) return widgetAssetsPromise;
   widgetAssetsPromise = new Promise<void>((resolve, reject) => {
@@ -112,7 +114,7 @@ function loadSyncfyWidgetAssets(): Promise<void> {
     if (!existingCss) {
       const css = document.createElement("link");
       css.rel = "stylesheet";
-      css.href = "https://www.syncfy.com/widget/v3/syncfy-authentication-widget.css";
+      css.href = "https://syncfy.com/widget/v3/syncfy-authentication-widget.css";
       css.dataset.syncfyWidgetCss = "true";
       document.head.append(css);
     }
@@ -125,7 +127,7 @@ function loadSyncfyWidgetAssets(): Promise<void> {
       return;
     }
     const script = document.createElement("script");
-    script.src = "https://www.syncfy.com/widget/v3/syncfy-authentication-widget.js";
+    script.src = "https://syncfy.com/widget/v3/syncfy-authentication-widget.js";
     script.async = true;
     script.dataset.syncfyWidgetJs = "true";
     script.onload = () => resolve();
