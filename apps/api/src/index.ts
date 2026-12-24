@@ -761,12 +761,12 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
     return previewBankReconciliation(request, env, reconciliationMatch[1]!);
   }
 
-  const bankFeedWebhookMatch = url.pathname.match(/^\\/api\\/v1\\/integrations\\/bank-feeds\\/([^/]+)\\/events$/);
+  const bankFeedWebhookMatch = url.pathname.match(new RegExp("^/api/v1/integrations/bank-feeds/([^/]+)/events$"));
   if (request.method === "POST" && bankFeedWebhookMatch) {
     return ingestBankFeedWebhook(request, env, bankFeedWebhookMatch[1]!);
   }
 
-  const bankFeedConnectionsRouteMatch = url.pathname.match(/^\\/api\\/v1\\/orgs\\/([^/]+)\\/treasury\\/bank-feed-connections$/);
+  const bankFeedConnectionsRouteMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/bank-feed-connections$"));
   if (request.method === "GET" && bankFeedConnectionsRouteMatch) {
     return listBankFeedConnections(request, env, bankFeedConnectionsRouteMatch[1]!);
   }
