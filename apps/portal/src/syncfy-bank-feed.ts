@@ -18,7 +18,6 @@ type SyncfySessionResponse = {
   mode: "sandbox" | "production";
   error?: { message?: string };
 };
-type SyncfyCredential = { id_credential?: string };
 type SyncfyProviderAccount = {
   provider_credential_ref: string;
   provider_account_ref: string;
