@@ -252,16 +252,37 @@ export async function listAccountingProposals(request: Request, env: Env, orgId:
     if (access.can_propose !== true && access.can_review !== true) {
       throw new HttpError(403, "PERMISSION_DENIED", "Proposal access is required.");
     }
+    if (access.can_read_all !== true && access.can_read_own !== true) {
+      throw new HttpError(403, "PERMISSION_DENIED", "Legal entity read permission is required.");
+    }
+    const scopes = context.scopes && typeof context.scopes === "object"
+      ? context.scopes as Record<string, unknown>
+      : {};
+    const allowedEntityIds = Array.isArray(scopes.legalEntityIds)
+      ? scopes.legalEntityIds.filter((value): value is string =>
+          typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value))
+      : [];
     if (legalEntityId) assertEntityAccess(context, access, legalEntityId);
+    if (access.can_read_all !== true && allowedEntityIds.length === 0) {
+      return {
+        proposals: [],
+        permissions: {
+          canPropose: access.can_propose === true,
+          canReview: access.can_review === true,
+          canApprove: access.can_approve === true
+        }
+      };
+    }
     const proposals = await tx.unsafe(
       "SELECT p.id,p.legal_entity_id,p.period_code,p.state,p.revision,p.created_at,p.updated_at," +
       "p.proposal_payload->'proposal'->'blockingIssues' AS blocking_issues," +
       "p.proposal_payload->'proposal'->'reconciliation'->'counts' AS reconciliation_counts," +
       "jsonb_array_length(p.proposal_payload->'proposal'->'classifications') AS classification_count " +
       "FROM accounting.accounting_proposals p " +
-      "WHERE p.organization_id=$1::uuid AND ($2::uuid IS NULL OR p.legal_entity_id=$2::uuid) " +
-      "ORDER BY p.updated_at DESC,p.id DESC LIMIT $3",
-      [organizationId, legalEntityId, limit]
+      "WHERE p.organization_id=$1::uuid AND ($2::boolean OR p.legal_entity_id=ANY($3::uuid[])) " +
+      "AND ($4::uuid IS NULL OR p.legal_entity_id=$4::uuid) " +
+      "ORDER BY p.updated_at DESC,p.id DESC LIMIT $5",
+      [organizationId, access.can_read_all === true, allowedEntityIds, legalEntityId, limit]
     );
     return {
       proposals,
