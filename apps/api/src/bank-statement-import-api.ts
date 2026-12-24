@@ -43,11 +43,11 @@ async function contextFor(tx: any, organizationId: string, subject: string): Pro
 
 async function permissionsFor(tx: any): Promise<PermissionSet> {
   const rows = await tx.unsafe(
-    "SELECT platform.has_permission('legal_entity.read') AS can_read_all," +
-    "platform.has_permission('legal_entity.read_own') AS can_read_own," +
-    "platform.has_permission('journal.propose') AS can_propose," +
-    "platform.has_permission('decision.review') AS can_review," +
-    "platform.has_permission('decision.approve') AS can_approve"
+    "SELECT platform.has_permission('legal_entity.read') AS \"canReadAll\"," +
+    "platform.has_permission('legal_entity.read_own') AS \"canReadOwn\"," +
+    "platform.has_permission('journal.propose') AS \"canPropose\"," +
+    "platform.has_permission('decision.review') AS \"canReview\"," +
+    "platform.has_permission('decision.approve') AS \"canApprove\"
   );
   return (rows[0] ?? {}) as PermissionSet;
 }
@@ -208,17 +208,37 @@ export async function setBankAccountLedgerMapping(
     if (!ledgerRows.length) {
       throw new HttpError(404, "LEDGER_ACCOUNT_NOT_FOUND", "Choose an active posting account from the same legal entity.");
     }
-    await tx.unsafe(
-      "UPDATE treasury.bank_account_ledger_mappings SET status='retired',effective_to=CURRENT_DATE,updated_at=now() " +
-      "WHERE organization_id=$1::uuid AND bank_account_id=$2::uuid AND status='active'",
+    const priorMappings = await tx.unsafe(
+      "SELECT id,effective_from::text,status FROM treasury.bank_account_ledger_mappings " +
+      "WHERE organization_id=$1::uuid AND bank_account_id=$2::uuid ORDER BY effective_from DESC LIMIT 1 FOR UPDATE",
       [organizationId, bankAccountId]
+    );
+    const requestedEffectiveFrom = typeof body.effectiveFrom === "string" ? body.effectiveFrom.trim() : "";
+    const effectiveFrom = requestedEffectiveFrom || (priorMappings.length ? new Date().toISOString().slice(0, 10) : "1900-01-01");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
+      throw new HttpError(400, "MAPPING_EFFECTIVE_DATE_INVALID", "Use an effective date in YYYY-MM-DD format.");
+    }
+    const activeMappings = await tx.unsafe(
+      "SELECT id,effective_from::text FROM treasury.bank_account_ledger_mappings " +
+      "WHERE organization_id=$1::uuid AND bank_account_id=$2::uuid AND status='active' FOR UPDATE",
+      [organizationId, bankAccountId]
+    );
+    if (activeMappings.length > 1) throw new HttpError(409, "LEDGER_MAPPING_AMBIGUOUS", "More than one active mapping exists.");
+    if (activeMappings.length && effectiveFrom <= String(activeMappings[0].effective_from).slice(0, 10)) {
+      throw new HttpError(409, "MAPPING_EFFECTIVE_DATE_CONFLICT", "A replacement mapping must start after the current mapping's effective date.");
+    }
+    await tx.unsafe(
+      "UPDATE treasury.bank_account_ledger_mappings SET status='retired',effective_to=($3::date - 1),updated_at=now() " +
+      "WHERE organization_id=$1::uuid AND bank_account_id=$2::uuid AND status='active'",
+      [organizationId, bankAccountId, effectiveFrom]
     );
     const inserted = await tx.unsafe(
       "INSERT INTO treasury.bank_account_ledger_mappings " +
       "(organization_id,legal_entity_id,bank_account_id,ledger_account_id,reference_mode,status,effective_from,created_by) " +
-      "VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,'active',CURRENT_DATE,$6::uuid) " +
+      "VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,'active',$6::date,$7::uuid) " +
       "RETURNING id,bank_account_id,ledger_account_id,reference_mode,effective_from",
-      [organizationId, String(bankAccount.legal_entity_id), bankAccountId, ledgerAccountId, referenceMode, String(context.user_id)]
+      [organizationId, String(bankAccount.legal_entity_id), bankAccountId, ledgerAccountId, referenceMode,
+        effectiveFrom, String(context.user_id)]
     );
     await writeAudit(tx, organizationId, String(context.user_id), "treasury.bank_account_ledger_mapping.updated",
       "bank_account_ledger_mapping", String(inserted[0].id), traceId,
@@ -251,11 +271,6 @@ export async function importBankStatementCsv(
   }
   const fileName = safeFileName(body.fileName);
   const fileHash = await digest(csvContent);
-  const parsed = parseBankStatementCsv(csvContent, "MXN");
-  const opening = decimalToMinorUnits(String(body.openingBalance ?? ""), parsed.currency);
-  const closing = decimalToMinorUnits(String(body.closingBalance ?? ""), parsed.currency);
-  const openingBalance = amountToDecimal(opening.minor, parsed.currency);
-  const closingBalance = amountToDecimal(closing.minor, parsed.currency);
   const sourceReferenceId = typeof body.sourceReferenceId === "string" && body.sourceReferenceId.trim()
     ? assertUuid(body.sourceReferenceId)
     : null;
@@ -279,12 +294,16 @@ export async function importBankStatementCsv(
       throw new HttpError(409, "BANK_ACCOUNT_NOT_VERIFIED", "Verify the bank account before importing statements.");
     }
     const currency = String(bankAccount.currency_code).trim();
-    if (currency !== parsed.currency) throw new HttpError(400, "BANK_ACCOUNT_CURRENCY_MISMATCH", "The CSV currency does not match the selected bank account.");
+    const parsed = parseBankStatementCsv(csvContent, currency);
+    const opening = decimalToMinorUnits(String(body.openingBalance ?? ""), currency);
+    const closing = decimalToMinorUnits(String(body.closingBalance ?? ""), currency);
+    const openingBalance = amountToDecimal(opening.minor, currency);
+    const closingBalance = amountToDecimal(closing.minor, currency);
 
     const mappingRows = await tx.unsafe(
       "SELECT id,ledger_account_id,reference_mode FROM treasury.bank_account_ledger_mappings " +
       "WHERE organization_id=$1::uuid AND bank_account_id=$2::uuid AND legal_entity_id=$3::uuid " +
-      "AND status='active' AND effective_from<=$4::date AND (effective_to IS NULL OR effective_to>=$5::date) " +
+      "AND effective_from<=$4::date AND (effective_to IS NULL OR effective_to>=$5::date) " +
       "ORDER BY effective_from DESC LIMIT 2",
       [organizationId, bankAccountId, legalEntityId, parsed.periodEnd, parsed.periodStart]
     );
@@ -293,12 +312,17 @@ export async function importBankStatementCsv(
     const mapping = mappingRows[0];
 
     const periodRows = await tx.unsafe(
-      "SELECT id,status FROM config.accounting_periods " +
+      "SELECT id,status,starts_on::text,ends_on::text FROM config.accounting_periods " +
       "WHERE organization_id=$1::uuid AND legal_entity_id=$2::uuid AND period_code=$3",
       [organizationId, legalEntityId, periodCode]
     );
     if (!periodRows.length) throw new HttpError(404, "ACCOUNTING_PERIOD_NOT_FOUND", "The accounting period does not exist for this legal entity.");
+    if (periodRows.length > 1) throw new HttpError(409, "ACCOUNTING_PERIOD_AMBIGUOUS", "More than one accounting period exists for this entity and code.");
     if (periodRows[0].status === "closed") throw new HttpError(409, "ACCOUNTING_PERIOD_CLOSED", "A closed accounting period cannot be reconciled.");
+    if (parsed.periodStart < String(periodRows[0].starts_on).slice(0, 10) ||
+        parsed.periodEnd > String(periodRows[0].ends_on).slice(0, 10)) {
+      throw new HttpError(400, "STATEMENT_OUTSIDE_PERIOD", "The statement dates must fall entirely inside the selected accounting period.");
+    }
 
     if (sourceReferenceId) {
       const sourceRows = await tx.unsafe(
