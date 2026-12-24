@@ -317,9 +317,21 @@ BEGIN
         last_discovered_at=now(),
         updated_at=now()
   RETURNING id INTO v_id;
+  UPDATE treasury.bank_data_connections
+     SET connection_status=CASE
+       WHEN p_credential_status='reauthentication_required' THEN 'reauthorization_required'
+       WHEN p_credential_status='authorized' AND connection_status='reauthorization_required' THEN 'awaiting_first_sync'
+       ELSE connection_status
+     END,
+     updated_at=now()
+   WHERE provider_code='syncfy'
+     AND provider_user_ref=p_provider_user_ref
+     AND provider_connection_ref=p_provider_credential_ref
+     AND connection_status IN ('awaiting_first_sync','active','reauthorization_required');
+
   RETURN v_id;
 END;
-$$;
+$;
 
 CREATE OR REPLACE FUNCTION treasury.upsert_syncfy_provider_accounts(
   p_provider_user_ref text,
