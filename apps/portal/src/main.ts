@@ -1,3 +1,4 @@
+import { openReconciliationPreview } from "./reconciliation-preview";
 import { completeLoginRedirect, currentUser, signIn, signOut } from "./auth";
 import {
   getDocument,
@@ -134,7 +135,7 @@ function renderAppShell(userLabel: string): void {
           <div class="nav-item nav-item--active"><span>▦</span> Resumen</div>
           <div class="nav-item"><span>▤</span> Documentos <span class="nav-count" id="nav-doc-count">0</span></div>
           <div class="nav-item nav-item--muted"><span>◷</span> Obligaciones <small>próximamente</small></div>
-          <div class="nav-item nav-item--muted"><span>⌁</span> Conciliaciones <small>próximamente</small></div>
+          <button id="open-reconciliation" class="nav-item" type="button"><span>⌁</span> Conciliación · vista previa</button>
         </div>
         <div class="sidebar-bottom">
           <div class="secure-note"><span class="status-dot"></span><span>Sesión privada<br><small>Acceso por permisos</small></span></div>
@@ -221,6 +222,7 @@ function renderAppShell(userLabel: string): void {
       </aside>
     </div>`;
 
+  root!.querySelector<HTMLButtonElement>("#open-reconciliation")?.addEventListener("click", () => openReconciliationPreview(accessToken, activeOrganizationId, activeEntityId));
   const label = root!.querySelector<HTMLSpanElement>("#user-label");
   if (label) label.textContent = userLabel;
   root!.querySelector<HTMLButtonElement>("#sign-out")?.addEventListener("click", async () => {
