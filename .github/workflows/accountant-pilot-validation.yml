@@ -19,12 +19,12 @@ jobs:
       - name: API typecheck and unit tests
         working-directory: apps/api
         run: |
-          npm ci
+          npm install --no-audit --no-fund
           npm run typecheck
           npm test
       - name: Portal typecheck and build
         working-directory: apps/portal
         run: |
-          npm ci
+          npm install --no-audit --no-fund
           npm run typecheck
           npm run build
