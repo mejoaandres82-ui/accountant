@@ -1,3 +1,4 @@
+import { createAccountingProposal, listAccountingProposals, reviewAccountingProposal, resubmitAccountingProposal } from "./accounting-proposal-api";
 import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
@@ -756,6 +757,24 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   const reconciliationMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/bank-reconciliation\/preview$/);
   if (request.method === "POST" && reconciliationMatch) {
     return previewBankReconciliation(request, env, reconciliationMatch[1]!);
+  }
+
+  const accountingProposalsMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/accounting-proposals$/);
+  if (request.method === "GET" && accountingProposalsMatch) {
+    return listAccountingProposals(request, env, accountingProposalsMatch[1]!);
+  }
+  if (request.method === "POST" && accountingProposalsMatch) {
+    return createAccountingProposal(request, env, accountingProposalsMatch[1]!, traceId);
+  }
+
+  const proposalReviewMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/accounting-proposals\/([^/]+)\/review$/);
+  if (request.method === "PATCH" && proposalReviewMatch) {
+    return reviewAccountingProposal(request, env, proposalReviewMatch[1]!, proposalReviewMatch[2]!, traceId);
+  }
+
+  const proposalResubmitMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/accounting-proposals\/([^/]+)\/resubmit$/);
+  if (request.method === "POST" && proposalResubmitMatch) {
+    return resubmitAccountingProposal(request, env, proposalResubmitMatch[1]!, proposalResubmitMatch[2]!, traceId);
   }
 
   const entityMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/legal-entities$/);
