@@ -2,3 +2,7 @@ OIDC_ISSUER=https://identity.example.com/
 OIDC_AUDIENCE=nodaltra-accounting-api
 OIDC_JWKS_URL=https://identity.example.com/.well-known/jwks.json
 CORS_ORIGINS=http://localhost:3000
+# Syncfy values are intentionally blank. Keep real values only in local .dev.vars or protected Worker secrets.
+BANK_FEED_SYNCFY_API_KEY=
+BANK_FEED_SYNCFY_WEBHOOK_URL=
+BANK_FEED_SYNCFY_MODE=sandbox
