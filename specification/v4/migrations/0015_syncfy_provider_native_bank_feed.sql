@@ -468,7 +468,7 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, treasury
 SET row_security = off
-AS $
+AS $$
 DECLARE
   v_inserted integer := 0;
 BEGIN
@@ -526,7 +526,7 @@ BEGIN
   GET DIAGNOSTICS v_inserted=ROW_COUNT;
   RETURN v_inserted;
 END;
-$;
+$$;
 
 CREATE OR REPLACE FUNCTION treasury.mark_syncfy_account_synced(
   p_provider_user_ref text,
