@@ -11,8 +11,8 @@ type SyncfyCredential = Record<string, unknown> & {
   id_credential?: string;
   id_user?: string;
   id_site?: string;
-  is_authorized?: boolean | number;
-  is_twofa?: boolean | number;
+  is_authorized?: boolean | number | string;
+  is_twofa?: boolean | number | string;
   dt_refresh?: number | string | null;
   site?: { name?: string };
   site_organization?: { name?: string };
@@ -204,9 +204,12 @@ async function ensureSyncfyUser(
       user = createdValue;
     }
   }
-  const providerUserRef = user?.id_user;
-  if (typeof providerUserRef !== "string" || !providerUserRef.trim()) {
-    throw new HttpError(502, "SYNCFY_USER_CREATE_FAILED", "Syncfy did not return a provider user identifier.");
+  const rawProviderUserRef = user?.id_user;
+  const providerUserRef = typeof rawProviderUserRef === "string" || typeof rawProviderUserRef === "number"
+    ? String(rawProviderUserRef).trim()
+    : "";
+  if (!providerUserRef || providerUserRef.length > 180 || /[\\u0000-\\u001f\\u007f]/.test(providerUserRef)) {
+    throw new HttpError(502, "SYNCFY_USER_CREATE_FAILED", "Syncfy did not return a valid provider user identifier.");
   }
 
   const saved = await getDb(env).begin(async (tx: any) => {
@@ -369,7 +372,7 @@ function safeNumeric(value: unknown): string | null {
 }
 
 function syncfyCredentialAuthorized(credential: SyncfyCredential): boolean {
-  if (credential.is_authorized === false || credential.is_authorized === 0) return false;
+  if (credential.is_authorized === false || credential.is_authorized === 0 || credential.is_authorized === "0") return false;
   const status = typeof credential.status === "string" ? credential.status.toLowerCase() : "";
   return !["error", "disabled", "unauthorized", "reauthentication_required"].includes(status);
 }
@@ -486,7 +489,7 @@ export async function discoverSyncfyCredential(
       siteName,
       institutionName,
       credentialStatus,
-      credential.is_twofa === true || credential.is_twofa === 1,
+      credential.is_twofa === true || credential.is_twofa === 1 || credential.is_twofa === "1",
       syncfyEpochToIso(credential.dt_refresh)
     ]
   );
