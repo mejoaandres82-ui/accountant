@@ -528,6 +528,68 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION treasury.revoke_syncfy_credential(
+  p_provider_user_ref text,
+  p_credential_ref text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, treasury, platform
+SET row_security = off
+AS $
+DECLARE
+  v_org_id uuid := platform.current_organization_id();
+  v_credential_count integer := 0;
+  v_connection_count integer := 0;
+  v_cancelled_events integer := 0;
+BEGIN
+  IF v_org_id IS NULL OR p_provider_user_ref IS NULL OR p_credential_ref IS NULL THEN
+    RAISE EXCEPTION 'Tenant context and provider credential are required' USING ERRCODE='42501';
+  END IF;
+
+  UPDATE treasury.bank_feed_provider_credentials c
+     SET credential_status='disabled',updated_at=now()
+    FROM treasury.bank_feed_provider_users u
+   WHERE u.organization_id=v_org_id
+     AND u.provider_user_ref=p_provider_user_ref
+     AND u.provider_code='syncfy'
+     AND c.organization_id=u.organization_id
+     AND c.provider_user_id=u.id
+     AND c.provider_credential_ref=p_credential_ref;
+  GET DIAGNOSTICS v_credential_count=ROW_COUNT;
+  IF v_credential_count=0 THEN
+    RAISE EXCEPTION 'Syncfy credential is not mapped to this tenant' USING ERRCODE='42501';
+  END IF;
+
+  UPDATE treasury.bank_data_connections
+     SET connection_status='revoked',revoked_at=COALESCE(revoked_at,now()),updated_at=now()
+   WHERE organization_id=v_org_id
+     AND provider_code='syncfy'
+     AND provider_user_ref=p_provider_user_ref
+     AND provider_connection_ref=p_credential_ref
+     AND connection_status<>'revoked';
+  GET DIAGNOSTICS v_connection_count=ROW_COUNT;
+
+  UPDATE treasury.syncfy_webhook_inbox
+     SET status='dead_letter',
+         last_error_code='CREDENTIAL_REVOKED',
+         processed_at=now(),
+         next_attempt_at=now()
+   WHERE organization_id=v_org_id
+     AND provider_user_ref=p_provider_user_ref
+     AND provider_credential_ref=p_credential_ref
+     AND status IN ('pending','failed');
+  GET DIAGNOSTICS v_cancelled_events=ROW_COUNT;
+
+  RETURN jsonb_build_object(
+    'credentialDisabled',true,
+    'revokedConnections',v_connection_count,
+    'cancelledQueuedEvents',v_cancelled_events
+  );
+END;
+$;
+
 CREATE OR REPLACE FUNCTION treasury.mark_syncfy_account_synced(
   p_provider_user_ref text,
   p_provider_credential_ref text,
@@ -559,6 +621,7 @@ REVOKE ALL ON FUNCTION treasury.upsert_syncfy_provider_accounts(text,text,jsonb)
 REVOKE ALL ON FUNCTION treasury.list_syncfy_mapped_accounts(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.ingest_syncfy_bank_feed_event(text,text,text,text,text,date,date,text,jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.enqueue_due_syncfy_webhook_events(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION treasury.revoke_syncfy_credential(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.mark_syncfy_account_synced(text,text,text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION treasury.enqueue_syncfy_webhook(text,text,text,text,boolean,text) TO nodaltra_api_runtime;
@@ -569,6 +632,7 @@ GRANT EXECUTE ON FUNCTION treasury.upsert_syncfy_provider_accounts(text,text,jso
 GRANT EXECUTE ON FUNCTION treasury.list_syncfy_mapped_accounts(text,text) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.ingest_syncfy_bank_feed_event(text,text,text,text,text,date,date,text,jsonb) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.enqueue_due_syncfy_webhook_events(integer) TO nodaltra_api_runtime;
+GRANT EXECUTE ON FUNCTION treasury.revoke_syncfy_credential(text,text) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.mark_syncfy_account_synced(text,text,text) TO nodaltra_api_runtime;
 
 COMMIT;
