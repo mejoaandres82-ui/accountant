@@ -70,6 +70,18 @@ BEGIN
   END IF;
 
   SELECT prosecdef INTO v_exec FROM pg_proc
+   WHERE oid='treasury.enqueue_due_syncfy_webhook_events(integer)'::regprocedure;
+  IF v_exec IS DISTINCT FROM true OR NOT has_function_privilege(
+    'nodaltra_api_runtime',
+    'treasury.enqueue_due_syncfy_webhook_events(integer)',
+    'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'Daily Syncfy recovery sweep must be a restricted SECURITY DEFINER function';
+  END IF;
+
+  PERFORM treasury.enqueue_due_syncfy_webhook_events(10);
+
+  SELECT prosecdef INTO v_exec FROM pg_proc
    WHERE oid='treasury.ingest_syncfy_bank_feed_event(text,text,text,text,text,date,date,text,jsonb)'::regprocedure;
   IF v_exec IS DISTINCT FROM true OR NOT has_function_privilege(
     'nodaltra_api_runtime',
