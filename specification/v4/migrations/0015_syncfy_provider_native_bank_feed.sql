@@ -460,6 +460,74 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION treasury.enqueue_due_syncfy_webhook_events(
+  p_limit integer DEFAULT 25
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, treasury
+SET row_security = off
+AS $
+DECLARE
+  v_inserted integer := 0;
+BEGIN
+  WITH due AS (
+    SELECT DISTINCT
+      c.organization_id,
+      c.legal_entity_id,
+      c.provider_user_ref,
+      c.provider_connection_ref,
+      'scheduled:' || md5(
+        c.provider_user_ref || '|' || c.provider_connection_ref || '|' ||
+        date_trunc('day',now())::text
+      ) AS event_id
+    FROM treasury.bank_data_connections c
+    JOIN treasury.bank_feed_provider_users u
+      ON u.organization_id=c.organization_id
+     AND u.legal_entity_id=c.legal_entity_id
+     AND u.provider_user_ref=c.provider_user_ref
+     AND u.provider_code='syncfy'
+     AND u.connection_status='active'
+    JOIN treasury.bank_accounts b
+      ON b.organization_id=c.organization_id
+     AND b.id=c.bank_account_id
+     AND b.verification_status='verified'
+    WHERE c.provider_code='syncfy'
+      AND c.connection_status IN ('awaiting_first_sync','active')
+      AND (c.consent_expires_at IS NULL OR c.consent_expires_at>now())
+      AND (
+        c.last_successful_sync_at IS NULL
+        OR c.last_successful_sync_at<=now()-interval '24 hours'
+      )
+      AND NOT EXISTS (
+        SELECT 1
+          FROM treasury.syncfy_webhook_inbox pending
+         WHERE pending.provider_user_ref=c.provider_user_ref
+           AND pending.provider_credential_ref=c.provider_connection_ref
+           AND pending.status IN ('pending','processing','failed')
+      )
+    ORDER BY c.provider_user_ref,c.provider_connection_ref
+    LIMIT LEAST(GREATEST(COALESCE(p_limit,25),1),100)
+  )
+  INSERT INTO treasury.syncfy_webhook_inbox (
+    organization_id,legal_entity_id,provider_code,provider_user_ref,
+    provider_credential_ref,provider_event_id,event_type,is_executing,
+    payload_sha256,status
+  )
+  SELECT
+    d.organization_id,d.legal_entity_id,'syncfy',d.provider_user_ref,
+    d.provider_connection_ref,d.event_id,'refresh',false,
+    md5(d.event_id) || md5('syncfy-daily-refresh|' || d.event_id),
+    'pending'
+  FROM due d
+  ON CONFLICT (provider_event_id) DO NOTHING;
+
+  GET DIAGNOSTICS v_inserted=ROW_COUNT;
+  RETURN v_inserted;
+END;
+$;
+
 CREATE OR REPLACE FUNCTION treasury.mark_syncfy_account_synced(
   p_provider_user_ref text,
   p_provider_credential_ref text,
@@ -490,6 +558,7 @@ REVOKE ALL ON FUNCTION treasury.upsert_syncfy_credential_snapshot(text,text,text
 REVOKE ALL ON FUNCTION treasury.upsert_syncfy_provider_accounts(text,text,jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.list_syncfy_mapped_accounts(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.ingest_syncfy_bank_feed_event(text,text,text,text,text,date,date,text,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION treasury.enqueue_due_syncfy_webhook_events(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION treasury.mark_syncfy_account_synced(text,text,text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION treasury.enqueue_syncfy_webhook(text,text,text,text,boolean,text) TO nodaltra_api_runtime;
@@ -499,6 +568,7 @@ GRANT EXECUTE ON FUNCTION treasury.upsert_syncfy_credential_snapshot(text,text,t
 GRANT EXECUTE ON FUNCTION treasury.upsert_syncfy_provider_accounts(text,text,jsonb) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.list_syncfy_mapped_accounts(text,text) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.ingest_syncfy_bank_feed_event(text,text,text,text,text,date,date,text,jsonb) TO nodaltra_api_runtime;
+GRANT EXECUTE ON FUNCTION treasury.enqueue_due_syncfy_webhook_events(integer) TO nodaltra_api_runtime;
 GRANT EXECUTE ON FUNCTION treasury.mark_syncfy_account_synced(text,text,text) TO nodaltra_api_runtime;
 
 COMMIT;
