@@ -90,3 +90,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/automatic-bank-feed-ingestion.sql
+
+      - name: Verify Syncfy native connector, provider-user isolation and scheduled event queue
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d nodaltra_test -v ON_ERROR_STOP=1 -f tests/postgres/syncfy-bank-feed.sql
