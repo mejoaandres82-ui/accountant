@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decimalToMinorUnits, parseBankStatementCsv } from "../src/bank-statement-csv";
+import { decimalToMinorUnits, parseBankStatementCsv, validateStatementBalances } from "../src/bank-statement-csv";
 
 describe("bank statement CSV parsing", () => {
   it("parses Mexican debit and credit columns with signed centavos", () => {
@@ -68,4 +68,20 @@ describe("bank statement CSV parsing", () => {
     expect(() => parseBankStatementCsv('Fecha,Concepto,Importe\n2026-12-01,"Compra,1.00', "MXN")).toThrow();
     expect(() => parseBankStatementCsv("Fecha,Concepto,Importe\n2026-12-01,Compra", "MXN")).toThrow();
   });
+
+  it("requires opening balance plus movement total to equal the closing balance", () => {
+    const csv = [
+      "Fecha,Concepto,Referencia,Cargo,Abono",
+      "2026-12-01,Compra,REF-1,50.00,",
+      "2026-12-02,Depósito,REF-2,,25.00"
+    ].join("\n");
+    const statement = parseBankStatementCsv(csv, "MXN");
+    expect(validateStatementBalances(statement, "1000.00", "975.00")).toEqual({
+      openingBalance: "1000.00",
+      closingBalance: "975.00",
+      movementTotal: "-25.00"
+    });
+    expect(() => validateStatementBalances(statement, "1000.00", "1000.00")).toThrow(/does not equal closing balance/);
+  });
+
 });
