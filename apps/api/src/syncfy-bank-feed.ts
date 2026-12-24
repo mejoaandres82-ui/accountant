@@ -662,6 +662,73 @@ export async function mapSyncfyProviderAccount(
   }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }
 
+export async function revokeSyncfyCredential(
+  request: Request, env: Env, orgId: string, credentialIdRaw: string, traceId: string
+): Promise<Response> {
+  const organizationId = assertUuid(orgId);
+  const body = await requestBody(request);
+  const legalEntityId = assertUuid(String(body.legalEntityId ?? ""));
+  const credentialId = stringValue(credentialIdRaw,"credentialId");
+  const user = await getSyncfyUserForRequest(request,env,organizationId,legalEntityId,true);
+
+  // Confirm the credential belongs to this provider user before asking Syncfy to revoke it.
+  const discovered = await loadCredentialAndAccounts(env,user.providerUserRef,credentialId);
+  if (String(discovered.credential.id_user ?? user.providerUserRef)!==user.providerUserRef) {
+    throw new HttpError(403,"SYNCFY_CREDENTIAL_TENANT_MISMATCH","The credential does not belong to this legal entity.");
+  }
+
+  const sessionToken = await createSyncfySessionToken(env,user.providerUserRef);
+  const providerResult = await syncfyRequest<unknown>(
+    env,{kind:"token",value:sessionToken},
+    "/credentials/"+encodeURIComponent(credentialId),{},"DELETE"
+  );
+  if (providerResult !== true) {
+    throw new HttpError(502,"SYNCFY_REVOCATION_FAILED","Syncfy did not confirm credential revocation.");
+  }
+
+  const result = await getDb(env).begin(async (tx:any) => {
+    const context = await establishOrganizationContext(tx,organizationId,user.subject);
+    const perms = await permissionSet(tx);
+    if (perms.can_manage_accounts !== true) {
+      throw new HttpError(403,"PERMISSION_DENIED","The treasury.account.manage permission is required.");
+    }
+    assertEntityAccess(context,perms,legalEntityId);
+    const revoked = await tx.unsafe(
+      "SELECT treasury.revoke_syncfy_credential($1,$2) AS result",
+      [user.providerUserRef,credentialId]
+    );
+    const details = revoked[0]?.result ?? {};
+    await tx.unsafe(
+      "INSERT INTO audit.audit_events (organization_id,actor_type,actor_id,action,resource_type,resource_id,trace_id,metadata) " +
+      "VALUES ($1::uuid,'user',$2,'treasury.syncfy_credential.revoked','bank_feed_provider_credential',$3::uuid,$4::uuid,$5::jsonb)",
+      [organizationId,String(context.user_id),String(
+        (await tx.unsafe(
+          "SELECT id FROM treasury.bank_feed_provider_credentials WHERE organization_id=$1::uuid AND provider_credential_ref=$2",
+          [organizationId,credentialId]
+        ))[0]?.id ?? crypto.randomUUID()
+      ),traceId,JSON.stringify({providerCode:"syncfy",legalEntityId,credentialId,details})]
+    );
+    await tx.unsafe(
+      "INSERT INTO integrations.outbox_events (organization_id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempt_count) " +
+      "VALUES ($1::uuid,'bank_feed_provider_credential',$2::uuid,'treasury.syncfy_credential.revoked',$3::jsonb,now(),0)",
+      [organizationId,String(
+        (await tx.unsafe(
+          "SELECT id FROM treasury.bank_feed_provider_credentials WHERE organization_id=$1::uuid AND provider_credential_ref=$2",
+          [organizationId,credentialId]
+        ))[0]?.id ?? crypto.randomUUID()
+      ),JSON.stringify({providerCode:"syncfy",legalEntityId,credentialId})]
+    );
+    return details;
+  });
+  return Response.json({
+    organizationId,
+    credentialId,
+    revoked:true,
+    details:result,
+    message:"La credencial fue revocada en Syncfy y los eventos pendientes quedaron bloqueados. La cuenta local y su historial contable se conservaron."
+  },{headers:{"Cache-Control":"no-store"}});
+}
+
 function constantTimeEqual(left: string, right: string): boolean {
   const a = new TextEncoder().encode(left);
   const b = new TextEncoder().encode(right);
