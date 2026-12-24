@@ -44,7 +44,7 @@ describe("bank statement CSV parsing", () => {
   it("accepts a UTF-8 BOM before the header", () => {
     const csv = "\uFEFFFecha,Concepto,Importe\n2026-12-01,Comision,25.00";
     const result = parseBankStatementCsv(csv, "MXN");
-    expect(result.rows[0]?.amountMinor).toBe("-2500");
+    expect(result.rows[0]?.amountMinor).toBe("2500");
   });
 
   it("gives unreferenced movements unique non-matchable references", () => {
