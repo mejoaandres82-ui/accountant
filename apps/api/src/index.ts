@@ -1,6 +1,6 @@
 import { createAccountingProposal, listAccountingProposals, reviewAccountingProposal, resubmitAccountingProposal } from "./accounting-proposal-api";
 import { createBankAccount, getBankStatementBatch, importBankStatementCsv, listBankAccounts, reviewReconciliationMatch, setBankAccountLedgerMapping, verifyBankAccount } from "./bank-statement-import-api";
-import { ingestBankFeedWebhook, listBankFeedConnections, registerBankFeedConnection } from "./bank-feed-ingestion";
+import { ingestBankFeedWebhook, listBankFeedConnections, registerBankFeedConnection, revokeBankFeedConnection } from "./bank-feed-ingestion";
 import { previewBankReconciliation } from "./bank-reconciliation-api";
 import { authenticate } from "./auth";
 import { assertUuid, getDb } from "./db";
@@ -772,6 +772,11 @@ async function route(request: Request, env: Env, traceId: string): Promise<Respo
   }
   if (request.method === "POST" && bankFeedConnectionsRouteMatch) {
     return registerBankFeedConnection(request, env, bankFeedConnectionsRouteMatch[1]!, traceId);
+  }
+  const bankFeedRevokeMatch = url.pathname.match(new RegExp("^/api/v1/orgs/([^/]+)/treasury/bank-feed-connections/([^/]+)/revoke$"));
+  if (request.method === "POST" && bankFeedRevokeMatch) {
+    return revokeBankFeedConnection(request, env, bankFeedRevokeMatch[1]!, bankFeedRevokeMatch[2]!, traceId);
+  }
   }
 
   const bankAccountsRouteMatch = url.pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/treasury\/bank-accounts$/);
